@@ -316,13 +316,19 @@ namespace Quaver.Shared.Graphics.Overlays.Hub
             if (SelectedSection == Sections[type] && !force)
             {
                 SelectedSection.MarkAsRead();
+                OnlineHubUnreadState.MarkRead(type);
                 return;
             }
 
             Sections[type].MarkAsUnread();
+            OnlineHubUnreadState.MarkUnread(type);
         }
 
-        public void MarkSectionAsRead(OnlineHubSectionType type) => Sections[type].MarkAsRead();
+        public void MarkSectionAsRead(OnlineHubSectionType type)
+        {
+            Sections[type].MarkAsRead();
+            OnlineHubUnreadState.MarkRead(type);
+        }
 
         internal void OnSectionUnreadStateChanged()
         {

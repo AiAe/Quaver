@@ -197,11 +197,19 @@ public class HubPanel : Container
         
         SelectedTab = section;
 
-        if (!PreviewMode && section == HubSection.Notifications && GameBase.Game is QuaverGame notificationGame)
-            notificationGame.OnlineHub?.MarkSectionAsRead(OnlineHubSectionType.Notifications);
+        if (!PreviewMode && section == HubSection.Notifications)
+        {
+            OnlineHubUnreadState.MarkRead(OnlineHubSectionType.Notifications);
+            if (GameBase.Game is QuaverGame notificationGame)
+                notificationGame.OnlineHub?.MarkSectionAsRead(OnlineHubSectionType.Notifications);
+        }
 
-        if (!PreviewMode && section == HubSection.SongRequest && GameBase.Game is QuaverGame game)
-            game.OnlineHub?.Sections[OnlineHubSectionType.SongRequests].MarkAsRead();
+        if (!PreviewMode && section == HubSection.SongRequest)
+        {
+            OnlineHubUnreadState.MarkRead(OnlineHubSectionType.SongRequests);
+            if (GameBase.Game is QuaverGame game)
+                game.OnlineHub?.MarkSectionAsRead(OnlineHubSectionType.SongRequests);
+        }
 
         if (section != HubSection.Notifications)
         {

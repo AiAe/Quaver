@@ -104,13 +104,11 @@ namespace Quaver.Shared.Graphics.Overlays.Chatting
             ChannelList.Parent = this;
             DestroyIfParentIsNull = false;
 
-            ChatSession.DirectMessageReceived += OnDirectMessageReceived;
             ApplyClosedVisibility();
         }
 
         public override void Destroy()
         {
-            ChatSession.DirectMessageReceived -= OnDirectMessageReceived;
             base.Destroy();
         }
 
@@ -372,32 +370,6 @@ namespace Quaver.Shared.Graphics.Overlays.Chatting
             };
 
             ActiveJoinChatChannelContainer.X = ActiveJoinChatChannelContainer.Width + 24;
-        }
-
-        private void OnDirectMessageReceived(ChatChannel channel, ChatMessage message)
-        {
-            var v2ChatOpen = DialogManager.Dialogs.OfType<ChatV2Dialog>().Any();
-            if (ConfigManager.UseNewScreens.Value ? v2ChatOpen : IsOpen)
-                return;
-
-            NotificationManager.Show(NotificationLevel.Info,
-                $"{message.SenderName} has sent you a message.", (sender, args) =>
-                {
-                    if (ChatSession.JoinedChannels.Value.Contains(channel))
-                        ChatSession.ActiveChannel.Value = channel;
-
-                    if (ConfigManager.UseNewScreens.Value)
-                    {
-                        DialogManager.Dialogs.OfType<OverlayDialog>().LastOrDefault()?.Close();
-
-                        if (!DialogManager.Dialogs.OfType<ChatV2Dialog>().Any())
-                            DialogManager.Show(new ChatV2Dialog());
-                    }
-                    else if (!DialogManager.Dialogs.OfType<OnlineHubDialog>().Any())
-                        DialogManager.Show(new OnlineHubDialog());
-                }, type: NotificationType.DirectMessage, senderName: message.SenderName,
-                senderSteamId: message.Sender?.OnlineUser?.SteamId ?? 0,
-                detailText: message.Message);
         }
 
         /// <summary>

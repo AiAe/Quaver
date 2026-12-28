@@ -656,7 +656,7 @@ namespace Quaver.Shared.Screens.Gameplay
             if (Exiting)
                 return GlobalInputHandleResult.Pass;
 
-            if (OnlineChat.Instance.IsOpen)
+            if (OnlineChat.Instance?.IsOpen == true)
                 return GlobalInputHandleResult.Pass;
 
             if (IsSongSelectPreview && !IsSongSelectPreviewDisplayed)
@@ -1797,7 +1797,7 @@ namespace Quaver.Shared.Screens.Gameplay
         private void HandleTogglePlaytestAutoplay()
         {
             if (!IsPlayTesting || ModManager.IsActivated(ModIdentifier.Autoplay) || KeyboardManager.IsShiftDown() ||
-                OnlineChat.Instance.IsOpen || DialogManager.Dialogs.Count != 0)
+                OnlineChat.Instance?.IsOpen == true || DialogManager.Dialogs.Count != 0)
                 return;
 
             var inputManager = (KeysInputManager)Ruleset.InputManager;

@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Quaver.Shared.Config;
 using Quaver.Shared.Graphics.Notifications;
 using Quaver.Shared.Graphics.Overlays.Hub;
 using Quaver.Shared.Online;
@@ -39,6 +40,11 @@ namespace Quaver.Shared.Screens.Download
         ///     Event invoked when a download has been added to the manager
         /// </summary>
         public static event EventHandler<MapsetDownloadAddedEventArgs> DownloadAdded;
+
+        /// <summary>
+        ///     Event invoked when the download queue becomes empty.
+        /// </summary>
+        public static event EventHandler QueueEmptied;
 
         public static MapsetDownload Download(int id, string artist, string title)
         {
@@ -80,6 +86,60 @@ namespace Quaver.Shared.Screens.Download
         public static bool IsMapsetInQueue(int mapsetId)
         {
             return ManipulateCurrentDownloads(c => c.Any(x => x.MapsetId == mapsetId));
+        }
+
+        internal static void MarkDownloadActive(MapsetDownload download)
+        {
+            lock (Lock)
+                CurrentActiveDownloads.Add(download);
+        }
+
+        internal static void MarkDownloadInactive(MapsetDownload download)
+        {
+            lock (Lock)
+                CurrentActiveDownloads.Remove(download);
+        }
+
+        internal static void RemoveFromQueue(MapsetDownload download)
+        {
+            bool isEmpty;
+
+            lock (Lock)
+            {
+                CurrentDownloads.Remove(download);
+                CurrentActiveDownloads.Remove(download);
+                isEmpty = CurrentDownloads.Count == 0;
+            }
+
+            StartNextQueuedDownload();
+
+            if (isEmpty)
+                QueueEmptied?.Invoke(typeof(MapsetDownloadManager), EventArgs.Empty);
+        }
+
+        /// <summary>
+        ///     Starts the next queued download if capacity is available, independently of any hub UI.
+        /// </summary>
+        public static void StartNextQueuedDownload()
+        {
+            MapsetDownload next = null;
+
+            lock (Lock)
+            {
+                if (CurrentActiveDownloads.Count >= MAX_CONCURRENT_DOWNLOADS)
+                    return;
+
+                for (var i = CurrentDownloads.Count - 1; i >= 0; i--)
+                {
+                    if (!CurrentDownloads[i].HasDownloadEverStarted)
+                    {
+                        next = CurrentDownloads[i];
+                        break;
+                    }
+                }
+            }
+
+            next?.Download();
         }
 
         /// <summary>
@@ -124,6 +184,10 @@ namespace Quaver.Shared.Screens.Download
         {
             var game = (QuaverGame)GameBase.Game;
 
+            if (ConfigManager.UseNewScreens.Value)
+                return;
+
+            game.EnsureLegacyOverlays();
             game.OnlineHub.SelectSection(OnlineHubSectionType.ActiveDownloads);
 
             if (game.OnlineHub.IsOpen || game.CurrentScreen.Type == QuaverScreenType.Download)

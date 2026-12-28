@@ -552,7 +552,7 @@ namespace Quaver.Shared.Screens.MultiplayerLobby.UI.Selected
                 };
 
                 MapsetDownloadManager.OpenOnlineHub();
-                game.OnlineHub.SelectSection(OnlineHubSectionType.ActiveDownloads);
+                game.OnlineHub?.SelectSection(OnlineHubSectionType.ActiveDownloads);
             }
             catch (Exception e)
             {
@@ -592,7 +592,7 @@ namespace Quaver.Shared.Screens.MultiplayerLobby.UI.Selected
                 };
 
                 MapsetDownloadManager.OpenOnlineHub();
-                game.OnlineHub.SelectSection(OnlineHubSectionType.ActiveDownloads);
+                game.OnlineHub?.SelectSection(OnlineHubSectionType.ActiveDownloads);
             }
             catch (Exception e)
             {

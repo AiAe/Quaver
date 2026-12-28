@@ -190,6 +190,10 @@ namespace Quaver.Shared.Screens
             {
                 ScreenManager.ChangeScreen(screen, retainedElements, switchImmediately);
                 game.CurrentScreen = screen;
+
+                if (screen is not SkinV2Screen && screen.Type != QuaverScreenType.Initialization)
+                    game.EnsureVolumeController();
+
                 game.RefreshFpsCounterVisibility();
 
                 // Update client status on the server.

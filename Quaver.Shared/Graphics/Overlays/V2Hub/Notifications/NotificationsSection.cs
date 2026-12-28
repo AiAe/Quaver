@@ -173,8 +173,12 @@ public class NotificationsSection : Container
 
     private void OnNotificationMissed(object sender, NotificationMissedEventArgs e)
     {
-        if (!PreviewMode && Visible && GameBase.Game is QuaverGame game)
-            game.OnlineHub?.MarkSectionAsRead(OnlineHubSectionType.Notifications);
+        if (!PreviewMode && Visible)
+        {
+            OnlineHubUnreadState.MarkRead(OnlineHubSectionType.Notifications);
+            if (GameBase.Game is QuaverGame game)
+                game.OnlineHub?.MarkSectionAsRead(OnlineHubSectionType.Notifications);
+        }
 
         ScheduleFeedRefresh();
     }
@@ -269,6 +273,7 @@ public class NotificationsSection : Container
         NotificationManager.NewNotificationsFeed.Clear();
         NotificationManager.HistoryNotificationsFeed.Clear();
 
+        OnlineHubUnreadState.MarkRead(OnlineHubSectionType.Notifications);
         if (GameBase.Game is QuaverGame game)
             game.OnlineHub?.MarkSectionAsRead(OnlineHubSectionType.Notifications);
 

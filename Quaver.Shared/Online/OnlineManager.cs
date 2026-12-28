@@ -1765,12 +1765,15 @@ namespace Quaver.Shared.Online
             if (v2Hub != null)
             {
                 if (v2Hub.SelectedTab != HubPanel.HubSection.SongRequest)
-                    game.OnlineHub.MarkSectionAsUnread(OnlineHubSectionType.SongRequests);
+                {
+                    OnlineHubUnreadState.MarkUnread(OnlineHubSectionType.SongRequests);
+                    game.OnlineHub?.MarkSectionAsUnread(OnlineHubSectionType.SongRequests);
+                }
 
                 return;
             }
 
-            if (game.OnlineHub.IsOpen)
+            if (game.OnlineHub?.IsOpen == true)
             {
                 if (game.OnlineHub.Sections[OnlineHubSectionType.SongRequests] != game.OnlineHub.SelectedSection)
                     game.OnlineHub.MarkSectionAsUnread(OnlineHubSectionType.SongRequests);
@@ -1792,6 +1795,7 @@ namespace Quaver.Shared.Online
                         return;
                     }
 
+                    game.EnsureLegacyOverlays();
                     game.OnlineHub.SelectSection(OnlineHubSectionType.SongRequests);
 
                     if (game.OnlineHub.IsOpen)
@@ -1800,7 +1804,8 @@ namespace Quaver.Shared.Online
                     DialogManager.Show(new OnlineHubDialog());
                 });
 
-            game.OnlineHub.MarkSectionAsUnread(OnlineHubSectionType.SongRequests);
+            OnlineHubUnreadState.MarkUnread(OnlineHubSectionType.SongRequests);
+            game.OnlineHub?.MarkSectionAsUnread(OnlineHubSectionType.SongRequests);
         }
 
         /// <summary>

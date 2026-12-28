@@ -90,11 +90,7 @@ namespace Quaver.Shared.Graphics.Overlays.Hub.Downloads.Scrolling
             }
         }
 
-        internal void DownloadNextItem()
-        {
-            // Download the next map in the queue
-            Pool.FindLast(x => !x.Item.HasDownloadEverStarted)?.Item?.Download();
-        }
+        internal void DownloadNextItem() => MapsetDownloadManager.StartNextQueuedDownload();
 
         /// <summary>
         /// </summary>

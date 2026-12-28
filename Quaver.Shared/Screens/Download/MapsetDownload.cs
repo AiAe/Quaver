@@ -127,6 +127,7 @@ namespace Quaver.Shared.Screens.Download
                 return;
 
             HasDownloadEverStarted = true;
+            MapsetDownloadManager.MarkDownloadActive(this);
 
             Logger.Important($"Downloading mapset {MapsetId}...", LogType.Network);
 
@@ -151,9 +152,11 @@ namespace Quaver.Shared.Screens.Download
             }
             catch (Exception e)
             {
+                MapsetDownloadManager.MarkDownloadInactive(this);
                 Logger.Error(e, LogType.Runtime);
                 NotificationManager.Show(NotificationLevel.Error,
                     $"There was an error downloading mapset: {Artist} - {Title} ({MapsetId})");
+                MapsetDownloadManager.StartNextQueuedDownload();
             }
         }
 
@@ -163,13 +166,13 @@ namespace Quaver.Shared.Screens.Download
             {
                 Logger.Important($"Finished downloading mapset: {MapsetId}. Cancelled: {e.Cancelled} | Error: {e.Error}", LogType.Network);
 
-                MapsetDownloadManager.CurrentActiveDownloads.Remove(this);
+                MapsetDownloadManager.MarkDownloadInactive(this);
                 if (e.Status == FileDownloaderStatus.Complete)
                     MapsetImporter.Queue.Add(_path);
             }
             else if (e.Status == FileDownloaderStatus.Connecting)
             {
-                MapsetDownloadManager.CurrentActiveDownloads.Add(this);
+                MapsetDownloadManager.MarkDownloadActive(this);
             }
             else if (e.Status == FileDownloaderStatus.Downloading)
             {
@@ -181,6 +184,8 @@ namespace Quaver.Shared.Screens.Download
 
             if (e.Status == FileDownloaderStatus.Complete)
                 RemoveDownload();
+            else if (e.CancelledOrComplete)
+                MapsetDownloadManager.StartNextQueuedDownload();
         }
 
         private void OnDownloadProgressChanged(object o, DownloadProgressEventArgs e)
@@ -218,8 +223,7 @@ namespace Quaver.Shared.Screens.Download
         {
             FileDownloader.Value?.Cancel();
             Removed?.Invoke(this, EventArgs.Empty);
-            MapsetDownloadManager.ManipulateCurrentDownloads(c => c.Remove(this));
-            MapsetDownloadManager.CurrentActiveDownloads.Remove(this);
+            MapsetDownloadManager.RemoveFromQueue(this);
             Dispose();
         }
 

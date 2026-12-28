@@ -42,6 +42,7 @@ namespace Quaver.Shared.Graphics.Overlays.Hub
         public OnlineHubDialog() : base(0)
         {
             var game = (QuaverGame)GameBase.Game;
+            game.EnsureLegacyOverlays();
             Hub = game.OnlineHub;
             Chat = game.OnlineChat;
 

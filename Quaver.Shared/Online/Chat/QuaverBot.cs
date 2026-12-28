@@ -81,7 +81,7 @@ namespace Quaver.Shared.Online.Chat
         public static void ExecuteHelpCommand()
         {
             // ReSharper disable once ArrangeMethodOrOperatorBody
-            SendMessage(OnlineChat.Instance.ActiveChannel.Value,
+            SendMessage(ChatSession.ActiveChannel.Value,
                 "Hey there, I'm Quaver - a bot that's here to help!\n" +
 
                 "Here are some client-side commands you can use:\n" +

@@ -3,6 +3,7 @@ using System.Linq;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Quaver.Shared.Assets;
+using Quaver.Shared.Graphics.Overlays.Hub;
 using Quaver.Shared.Screens.Menu.UI.Jukebox;
 using Quaver.Shared.Skinning;
 using Wobble;
@@ -29,7 +30,10 @@ namespace Quaver.Shared.Graphics.Menu.Border.Components.Buttons
         {
             if (GameBase.Game is QuaverGame game)
             {
-                var img = game.OnlineHub.Sections.Any(x => x.Value.IsUnread) ? UserInterface.HubNotificationIconUnread : UserInterface.HubNotificationIcon;
+                var hasUnread = game.OnlineHub != null
+                    ? game.OnlineHub.Sections.Any(x => x.Value.IsUnread)
+                    : OnlineHubUnreadState.HasUnreadSections;
+                var img = hasUnread ? UserInterface.HubNotificationIconUnread : UserInterface.HubNotificationIcon;
 
                 if (Image != img)
                     Image = img;
