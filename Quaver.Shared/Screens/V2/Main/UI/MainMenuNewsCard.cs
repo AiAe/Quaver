@@ -51,14 +51,17 @@ namespace Quaver.Shared.Screens.V2.Main.UI
                 Anchor = TooltipAnchor.TopCenter,
                 MaximumWidth = Config.MaximumWidth
             };
-            Size = new ScalableVector2(width, Config.BannerHeight);
+
+            width = Math.Max(Config.MinimumWidth, width);
+            var initialHeight = CalculateBannerHeight(width, FallbackImage, Config.BannerHeight);
+            Size = new ScalableVector2(width, initialHeight);
 
             Card = new RoundedButton((sender, args) => OpenPost())
             {
                 Parent = this,
+                CornerRadius = Config.CornerRadius,
                 Size = Size,
                 Tint = Color.Transparent,
-                CornerRadius = Config.CornerRadius,
                 PerformHoverFade = false,
                 IsClickable = false
             };
@@ -74,14 +77,14 @@ namespace Quaver.Shared.Screens.V2.Main.UI
                 Parent = this,
                 Alignment = Alignment.TopCenter,
                 Size = Banner.Size,
-                Image = RoundedRectTextureCache.Get(width, Config.BannerHeight, Config.CornerRadius),
+                Image = Banner.Image,
                 Tint = SkinV2Color.Parse(Config.HoverOverlayColor),
                 Alpha = 0
             };
 
             TitleTooltipRegistration = Card.AddTooltip(TitleTooltip);
-
-            ApplyWidth(width);
+            TitleTooltip.MaximumWidth = width;
+            ApplyTitle();
             Load();
         }
 
@@ -106,14 +109,24 @@ namespace Quaver.Shared.Screens.V2.Main.UI
             width = Math.Max(Config.MinimumWidth, width);
             var bannerHeight = Banner.ApplyWidth(width);
 
-            Size = new ScalableVector2(width, bannerHeight);
-            Card.Size = Size;
-            BannerHoverOverlay.Size = Size;
-            BannerHoverOverlay.Image =
-                RoundedRectTextureCache.Get(width, bannerHeight, Config.CornerRadius);
+            if (Math.Abs(Width - width) > 0.001f || Math.Abs(Height - bannerHeight) > 0.001f ||
+                BannerHoverOverlay.Image != Banner.Image)
+            {
+                Size = new ScalableVector2(width, bannerHeight);
+                Card.Size = Size;
+                BannerHoverOverlay.Size = Size;
+                BannerHoverOverlay.Image = Banner.Image;
+            }
+
             TitleTooltip.MaximumWidth = width;
             ApplyTitle();
         }
+
+        private static float CalculateBannerHeight(float width, Microsoft.Xna.Framework.Graphics.Texture2D image,
+            float fallbackHeight) =>
+            image?.Width > 0 && image.Height > 0
+                ? width * image.Height / image.Width
+                : fallbackHeight;
 
         private void Load()
         {
@@ -182,8 +195,9 @@ namespace Quaver.Shared.Screens.V2.Main.UI
             {
                 HeightValue = height;
                 CornerRadiusValue = cornerRadius;
-                Size = new ScalableVector2(width, height);
-                Image = RoundedRectTextureCache.Get(width, height, cornerRadius);
+                var actualHeight = CalculateBannerHeight(width, image, height);
+                Size = new ScalableVector2(width, actualHeight);
+                Image = RoundedRectTextureCache.Get(width, actualHeight, cornerRadius);
 
                 Content = new Sprite
                 {
@@ -197,13 +211,15 @@ namespace Quaver.Shared.Screens.V2.Main.UI
 
             public float ApplyWidth(float width)
             {
-                var height = Content.Image?.Width > 0 && Content.ImageHeight > 0
-                    ? width * Content.ImageHeight / Content.ImageWidth
-                    : HeightValue;
+                var height = CalculateBannerHeight(width, Content.Image, HeightValue);
 
-                Size = new ScalableVector2(width, height);
-                Image = RoundedRectTextureCache.Get(width, height, CornerRadiusValue);
-                Content.Size = Size;
+                if (Math.Abs(Width - width) > 0.001f || Math.Abs(Height - height) > 0.001f || Image == null)
+                {
+                    Size = new ScalableVector2(width, height);
+                    Image = RoundedRectTextureCache.Get(width, height, CornerRadiusValue);
+                    Content.Size = Size;
+                }
+
                 return height;
             }
         }

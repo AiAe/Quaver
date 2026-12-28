@@ -110,8 +110,6 @@ namespace Quaver.Shared.Screens.V2.UI
 
         private TextureRegion HubMenuIcon { get; }
 
-        private OnlineHub SubscribedOnlineHub { get; set; }
-
         private List<Drawable> NavigationButtons { get; } = new List<Drawable>();
 
         private List<Drawable> FooterButtons { get; } = new List<Drawable>();
@@ -156,7 +154,7 @@ namespace Quaver.Shared.Screens.V2.UI
 
         private string Language { get; } = ConfigManager.Language.Value;
 
-        private ScreenNavigation(SkinV2Config previewConfig = null)
+        private ScreenNavigation(SkinV2Config previewConfig = null, bool expandMainFooter = false)
         {
             Skin = SkinManager.AcquireV2();
             var rootConfig = previewConfig ?? Skin.Config;
@@ -193,8 +191,14 @@ namespace Quaver.Shared.Screens.V2.UI
             HubButton = AddIconButton(TopBar, NavigationBarRegion.Right, HubMenuIcon,
                 "Online Hub", ToggleOnlineHub, TooltipAnchor.BottomCenter);
 
+            OnlineHubUnreadState.UnreadStateChanged += OnHubUnreadStateChanged;
+            UpdateHubIcon();
+
             ShowMainTopBar();
-            ShowDefaultFooter();
+            if (expandMainFooter)
+                ShowMainFooter();
+            else
+                ShowDefaultFooter();
         }
 
         public void ShowMainTopBar()
@@ -372,7 +376,8 @@ namespace Quaver.Shared.Screens.V2.UI
             CurrentFooterLayout = FooterLayout.Custom;
         }
 
-        public static ScreenNavigation EnsureAttached(Container parent, SkinV2Config previewConfig = null)
+        public static ScreenNavigation EnsureAttached(Container parent, SkinV2Config previewConfig = null,
+            bool expandMainFooter = false)
         {
             if (ScreenManager.TryGetElement<ScreenNavigation>(ElementKey, out var navigation))
             {
@@ -388,7 +393,7 @@ namespace Quaver.Shared.Screens.V2.UI
                 ScreenManager.RemoveElement(ElementKey);
             }
 
-            navigation = new ScreenNavigation(previewConfig) { Parent = parent };
+            navigation = new ScreenNavigation(previewConfig, expandMainFooter) { Parent = parent };
             ScreenManager.RegisterElement(ElementKey, navigation);
             return navigation;
         }
@@ -446,7 +451,6 @@ namespace Quaver.Shared.Screens.V2.UI
         public override void Update(GameTime gameTime)
         {
             ResizeToWindow();
-            EnsureOnlineHubSubscription();
             MusicPlayback.Update(gameTime);
             HandleVolumeShortcut();
             if (AccountDropdownOpen && MouseManager.IsUniqueClick(MouseButton.Left) && !ProfileButton.IsHovered &&
@@ -464,8 +468,7 @@ namespace Quaver.Shared.Screens.V2.UI
 
         public override void Destroy()
         {
-            if (SubscribedOnlineHub != null)
-                SubscribedOnlineHub.UnreadStateChanged -= OnHubUnreadStateChanged;
+            OnlineHubUnreadState.UnreadStateChanged -= OnHubUnreadStateChanged;
 
             ProfileButton.Clicked -= OnProfileClicked;
             SelectionBackAction = null;
@@ -883,27 +886,11 @@ namespace Quaver.Shared.Screens.V2.UI
             return Math.Min(preferredWidth, Math.Max(MusicPlayerConfig.MinimumWidth, availableWidth - GetSelectionStatsWidth(selection)));
         }
 
-        private void EnsureOnlineHubSubscription()
-        {
-            var onlineHub = (GameBase.Game as QuaverGame)?.OnlineHub;
-            if (ReferenceEquals(SubscribedOnlineHub, onlineHub))
-                return;
-
-            if (SubscribedOnlineHub != null)
-                SubscribedOnlineHub.UnreadStateChanged -= OnHubUnreadStateChanged;
-
-            SubscribedOnlineHub = onlineHub;
-            if (SubscribedOnlineHub != null)
-                SubscribedOnlineHub.UnreadStateChanged += OnHubUnreadStateChanged;
-
-            UpdateHubIcon();
-        }
-
         private void OnHubUnreadStateChanged(object sender, EventArgs args) => UpdateHubIcon();
 
         private void UpdateHubIcon()
         {
-            var icon = SubscribedOnlineHub?.HasUnreadSections == true ? HubListIcon : HubMenuIcon;
+            var icon = OnlineHubUnreadState.HasUnreadSections ? HubListIcon : HubMenuIcon;
             var current = HubButton.Icon.Region;
             if (!current.HasValue || !ReferenceEquals(current.Value.Texture, icon.Texture) ||
                 current.Value.SourceRectangle != icon.SourceRectangle)
@@ -997,6 +984,7 @@ namespace Quaver.Shared.Screens.V2.UI
             
             if(!ConfigManager.UseNewScreens.Value)
             {
+                game.EnsureLegacyOverlays();
                 if (game.OnlineChat == null)
                     return;
 

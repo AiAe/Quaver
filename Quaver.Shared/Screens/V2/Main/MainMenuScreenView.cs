@@ -245,7 +245,12 @@ namespace Quaver.Shared.Screens.V2.Main
                 screen.ExitToDownload);
             SelectAction(SelectedActionIndex, false);
 
-            News = new MainMenuNewsCard(Config.News.MaximumWidth, Skin, Config.News)
+            var initialContentWidth = Math.Max(Config.Layout.MinimumContentWidth,
+                WindowManager.Width - Config.Layout.HorizontalPadding * 2);
+            var initialNewsWidth = Math.Min(Config.News.MaximumWidth,
+                initialContentWidth - Config.News.HorizontalMargin);
+
+            News = new MainMenuNewsCard(initialNewsWidth, Skin, Config.News)
             {
                 Parent = ContentRoot,
                 Alignment = Alignment.BotCenter,
@@ -303,7 +308,7 @@ namespace Quaver.Shared.Screens.V2.Main
 
         public void EnsureNavigation()
         {
-            var navigation = ScreenNavigation.EnsureAttached(PreviewRoot);
+            var navigation = ScreenNavigation.EnsureAttached(PreviewRoot, expandMainFooter: true);
             navigation.ShowMainTopBar();
             navigation.ShowMainFooter();
             AddNavigationTargets(navigation);
@@ -634,9 +639,9 @@ namespace Quaver.Shared.Screens.V2.Main
             var button = new MainActionButton(action, Config.Actions)
             {
                 Parent = ActionRow,
+                CornerRadius = Config.Actions.CornerRadius,
                 Size = new ScalableVector2(Config.Actions.ButtonWidth, Config.Actions.ButtonHeight),
                 Tint = SkinV2Color.Parse(Config.Actions.Color),
-                CornerRadius = Config.Actions.CornerRadius,
                 PerformHoverFade = false,
                 NormalColor = SkinV2Color.Parse(Config.Actions.Color),
                 HoverColor = SkinV2Color.Parse(Config.Actions.HoverColor),
