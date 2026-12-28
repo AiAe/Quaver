@@ -44,7 +44,7 @@ namespace Quaver.Shared.Skinning.V2
             RootDirectory = Path.GetFullPath(string.IsNullOrWhiteSpace(rootDirectory) ? "." : rootDirectory);
             ConfigPath = Path.Combine(RootDirectory, "skin.yml");
             Source = YamlConfig<SkinV2Config>.LoadOptional(ConfigPath);
-            Config = Source.GetSnapshot();
+            Config = Source.Current;
 
             foreach (var warning in Source.Warnings)
             {
