@@ -60,35 +60,6 @@ namespace Quaver.Shared.Database.Maps
         public static event EventHandler<ImportingMapsetEventArgs> ImportingMapset;
 
         /// <summary>
-        /// Watches the songs directory for any changes.
-        /// </summary>
-        internal static void WatchForChanges()
-        {
-            // Watch the song's directory for changes.
-            var watcher = new FileSystemWatcher(ConfigManager.SongDirectory.Value)
-            {
-                NotifyFilter = NotifyFilters.LastAccess | NotifyFilters.LastWrite |
-                               NotifyFilters.FileName | NotifyFilters.DirectoryName,
-                EnableRaisingEvents = true
-            };
-
-            watcher.Changed += OnDirectoryChange;
-            watcher.Created += OnDirectoryChange;
-            watcher.Deleted += OnDirectoryChange;
-            watcher.Renamed += OnDirectoryChange;
-        }
-
-        /// <summary>
-        /// If there were any changes in the directory, we'll make sure to set a flag that the maps
-        /// need to be reprocessed later on.
-        /// </summary>
-        /// <param name="source"></param>
-        /// <param name="e"></param>
-        private static void OnDirectoryChange(object source, FileSystemEventArgs e)
-        {
-        }
-
-        /// <summary>
         ///     Allows files to be dropped into the window.
         /// </summary>
         internal static void OnFileDropped(object sender, string e)

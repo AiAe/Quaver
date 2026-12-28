@@ -13,6 +13,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using ManagedBass;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -85,6 +86,13 @@ namespace Quaver.Shared
         /// </summary>
         protected override bool IsReadyToUpdate { get; set; }
 
+        /// <inheritdoc />
+        protected override bool DeferAudioInitialization => true;
+
+        private static readonly object AudioInitLock = new object();
+        private static Task? _audioInitTask;
+        private static AudioEngineException? _audioInitException;
+
         /// <summary>
         ///     The volume controller for the game.
         /// </summary>
@@ -156,6 +164,61 @@ namespace Quaver.Shared
         }
 
         public GlobalInputManager InputManager { get; } = new();
+
+        /// <summary>
+        ///     Starts resolving and initializing the BASS audio device on a background thread during startup
+        ///     so native CoreAudio/ALSA/WASAPI enumeration overlaps with window and graphics creation.
+        /// </summary>
+        public static void StartAsyncAudioInitialization()
+        {
+            lock (AudioInitLock)
+            {
+                if (_audioInitTask != null)
+                    return;
+
+                var deviceName = ConfigManager.AudioOutputDevice.Value;
+                var devicePeriod = ConfigManager.DevicePeriod.Value;
+                var deviceBufferLength = devicePeriod * ConfigManager.DeviceBufferLengthMultiplier.Value;
+
+                _audioInitTask = Task.Run(() =>
+                {
+                    try
+                    {
+                        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+                        {
+                            // Required for libbass_fx.so to load properly on Linux and not crash.
+                            Wobble.Platform.Linux.NativeLibrary.Load("libbass.so",
+                                Wobble.Platform.Linux.NativeLibrary.LoadFlags.RTLD_LAZY |
+                                Wobble.Platform.Linux.NativeLibrary.LoadFlags.RTLD_GLOBAL);
+                        }
+
+                        var targetDevice = AudioManager.ResolveDeviceIndex(deviceName);
+                        AudioManager.Initialize(devicePeriod, deviceBufferLength, targetDevice);
+                    }
+                    catch (AudioEngineException e)
+                    {
+                        _audioInitException = e;
+                    }
+                    catch (Exception e)
+                    {
+                        Logger.Error(e, LogType.Runtime);
+                    }
+                });
+            }
+        }
+
+        private static void EnsureAudioInitialized()
+        {
+            Task? task;
+            lock (AudioInitLock)
+                task = _audioInitTask;
+
+            if (task != null && !task.IsCompleted)
+                task.GetAwaiter().GetResult();
+
+            if (_audioInitException != null)
+                throw _audioInitException;
+        }
 
         /// <summary>
         ///     Unique identifier of the client's assembly version.
@@ -360,6 +423,9 @@ namespace Quaver.Shared
             DevicePeriod = ConfigManager.DevicePeriod.Value;
             DeviceBufferLength = DevicePeriod * ConfigManager.DeviceBufferLengthMultiplier.Value;
 
+            // Ensure async audio init is started even when constructed outside Program.Run (e.g. visual tests).
+            StartAsyncAudioInitialization();
+
             base.Initialize();
         }
 
@@ -372,10 +438,6 @@ namespace Quaver.Shared
         {
             base.LoadContent();
             GlobalIcons.Load();
-            CapsuleIcons.Load();
-            Flags.Load();
-            GlobalGameplayAssets.Load();
-            UserGroupAssets.Load();
 
             Logger.Important($"Currently running Quaver version: `{Version}`", LogType.Runtime);
             IsReadyToUpdate = true;
@@ -402,12 +464,23 @@ namespace Quaver.Shared
             ConfigManager.WriteConfigFileAsync().Wait();
             Transitioner.Dispose();
             DiscordHelper.Shutdown();
+            OnlineHubUnreadState.Shutdown();
             TooltipManager.TargetEligibilityFilter = null;
             GlobalIcons.Dispose();
             CapsuleIcons.Dispose();
             Flags.Dispose();
             GlobalGameplayAssets.Dispose();
             UserGroupAssets.Dispose();
+
+            try
+            {
+                _audioInitTask?.GetAwaiter().GetResult();
+            }
+            catch (Exception)
+            {
+                // Ignored during shutdown
+            }
+
             base.UnloadContent();
 
             if (SteamManager.IsInitialized)
@@ -424,6 +497,13 @@ namespace Quaver.Shared
             if (!IsReadyToUpdate)
                 return;
 
+            if (_audioInitException != null)
+            {
+                var audioException = _audioInitException;
+                _audioInitException = null;
+                throw audioException;
+            }
+
             base.Update(gameTime);
 
             if (SteamManager.IsInitialized)
@@ -439,13 +519,13 @@ namespace Quaver.Shared
             if (!FirstUpdateCalled)
             {
                 InitializeFpsLimiting();
+                OnlineHubUnreadState.Initialize();
 
-                // Create the online hub on the first update, since it uses text, and we have to wait for things to
-                // be initialized
-                OnlineHub = new OnlineHub();
-                OnlineChat = new OnlineChat();
-                TooltipManager.TargetEligibilityFilter = target => OnlineChat.AllowsTooltip(target);
-                VolumeController = new VolumeControl();
+                if (!ConfigManager.UseNewScreens.Value)
+                    EnsureLegacyOverlays();
+
+                TooltipManager.TargetEligibilityFilter = target => OnlineChat == null || OnlineChat.AllowsTooltip(target);
+
                 FirstUpdateCalled = true;
             }
 
@@ -524,12 +604,6 @@ namespace Quaver.Shared
             UserProfileDatabaseCache.Load();
             BlockedUsers.Load();
 
-            // Force garabge collection.
-            GC.Collect();
-
-            // Start watching for mapset changes in the folder.
-            MapsetImporter.WatchForChanges();
-
             // Initially set the global volume.
             UpdateGlobalVolume(true);
 
@@ -558,6 +632,9 @@ namespace Quaver.Shared
 
             ConfigManager.UseNewScreens.ValueChanged += (sender, e) =>
             {
+                if (!e.Value)
+                    EnsureLegacyOverlays();
+
                 // Temporary while we setup playlist view for song select v2
                 ConfigManager.SelectGroupMapsetsBy.Value = GroupMapsetsBy.None;
                 NotificationManager.Show(NotificationLevel.Info,
@@ -606,8 +683,7 @@ namespace Quaver.Shared
 
             ConfigManager.EnableHighProcessPriority.ValueChanged += (sender, args) => SetProcessPriority();
 
-            // Handle discord rich presence.
-            DiscordHelper.Initialize("376180410490552320");
+            // Initialize default presence fields immediately, then start Discord RPC IPC in the background.
             DiscordHelper.Presence = new DiscordRpc.RichPresence()
             {
                 LargeImageKey = "quaver",
@@ -619,7 +695,17 @@ namespace Quaver.Shared
             DiscordHelper.Presence.StartTimestamp = (long) (TimeHelper.GetUnixTimestampMilliseconds() / 1000);
             DiscordHelper.Presence.State = "Visual Testing";
 #endif
-            DiscordHelper.UpdatePresence();
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    DiscordHelper.Initialize("376180410490552320");
+                }
+                catch (Exception e)
+                {
+                    Logger.Error(e, LogType.Runtime);
+                }
+            });
 
             MapManager.Selected.ValueChanged += (sender, args) =>
             {
@@ -1073,6 +1159,30 @@ namespace Quaver.Shared
         }
 
         /// <summary>
+        ///     Lazily creates the legacy volume controller for screens that do not use V2 <c>ScreenNavigation</c>
+        ///     (such as Gameplay, Editor, and legacy Results).
+        /// </summary>
+        internal void EnsureVolumeController()
+        {
+            if (VolumeController == null)
+                VolumeController = new VolumeControl();
+        }
+
+        /// <summary>
+        ///     Lazily creates legacy V1 overlays (OnlineHub, OnlineChat, VolumeControl) when needed by legacy screens.
+        /// </summary>
+        internal void EnsureLegacyOverlays()
+        {
+            if (OnlineHub == null)
+                OnlineHub = new OnlineHub();
+
+            if (OnlineChat == null)
+                OnlineChat = new OnlineChat();
+
+            EnsureVolumeController();
+        }
+
+        /// <summary>
         ///     Handles input when opening the online hub
         /// </summary>
         internal void ToggleOnlineHub()
@@ -1081,6 +1191,9 @@ namespace Quaver.Shared
                 return;
 
             var useNewScreen = ConfigManager.UseNewScreens.Value;
+            if (!useNewScreen)
+                EnsureLegacyOverlays();
+
             DialogManager.Show(useNewScreen ? new OverlayDialog() : new OnlineHubDialog());
         }
 
@@ -1088,6 +1201,7 @@ namespace Quaver.Shared
         {
             if (!ConfigManager.UseNewScreens.Value)
             {
+                EnsureLegacyOverlays();
                 if (OnlineChat == null)
                     return;
 
@@ -1178,8 +1292,11 @@ namespace Quaver.Shared
                     break;
             }
 
-            VolumeController?.Destroy();
-            VolumeController = new VolumeControl();
+            if (VolumeController != null)
+            {
+                VolumeController.Destroy();
+                VolumeController = new VolumeControl();
+            }
         }
 
         private void OnClientSizeChanged(object sender, EventArgs e)
@@ -1213,16 +1330,15 @@ namespace Quaver.Shared
 
         public static void SetAudioDevice(bool reloadResources = false)
         {
-            for (var i = 1; i < Bass.DeviceCount; i++)
-            {
-                if (ConfigManager.AudioOutputDevice.Value != Bass.GetDeviceInfo(i).Name)
-                    continue;
+            EnsureAudioInitialized();
 
-                var deviceBufferLength =
-                    ConfigManager.DevicePeriod.Value * ConfigManager.DeviceBufferLengthMultiplier.Value;
-                AudioManager.Initialize(ConfigManager.DevicePeriod.Value, deviceBufferLength, i);
-                break;
-            }
+            var devicePeriod = ConfigManager.DevicePeriod.Value;
+            var deviceBufferLength =
+                devicePeriod * ConfigManager.DeviceBufferLengthMultiplier.Value;
+            var targetDevice = AudioManager.ResolveDeviceIndex(ConfigManager.AudioOutputDevice.Value);
+
+            if (!AudioManager.IsInitializedWith(targetDevice, devicePeriod, deviceBufferLength))
+                AudioManager.Initialize(devicePeriod, deviceBufferLength, targetDevice);
 
             if (!reloadResources)
                 return;

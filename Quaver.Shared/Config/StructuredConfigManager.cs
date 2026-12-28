@@ -43,7 +43,20 @@ public static class StructuredConfigManager
     [StructuredPropertyIgnore]
     private static long LastWrite { get; set; }
 
-    internal static Bindable<WindowStates> WindowStates { get; private set; }
+    private static readonly object InitLock = new();
+    private static bool _initialized;
+
+    [StructuredPropertyIgnore]
+    private static Bindable<WindowStates> _windowStates;
+
+    internal static Bindable<WindowStates> WindowStates
+    {
+        get
+        {
+            EnsureInitialized();
+            return _windowStates;
+        }
+    }
 
     /// <summary>
     ///     Reads a Bindable<T>. Works on all types.
@@ -144,20 +157,33 @@ public static class StructuredConfigManager
         LastWrite = GameBase.Game?.TimeRunning ?? -1;
     }
 
-    public static void Initialize()
+    public static void Initialize() => EnsureInitialized();
+
+    private static void EnsureInitialized()
     {
-        // When initializing, we manually set the directory fields rather than the props,
-        // because we only want to write the config file one time at this stage.
-        // Usually when a property is modified, it will automatically write the config file again,
-        // so that's what we're preventing here.
-        _gameDirectory = Directory.GetCurrentDirectory();
-        ReadConfigFile();
-        Logger.Important("Structured config file has been successfully read.", LogType.Runtime);
+        if (_initialized)
+            return;
+
+        lock (InitLock)
+        {
+            if (_initialized)
+                return;
+
+            // When initializing, we manually set the directory fields rather than the props,
+            // because we only want to write the config file one time at this stage.
+            // Usually when a property is modified, it will automatically write the config file again,
+            // so that's what we're preventing here.
+            _gameDirectory = Directory.GetCurrentDirectory();
+            ReadConfigFile();
+            _initialized = true;
+            Logger.Important("Structured config file has been successfully read.", LogType.Runtime);
+        }
     }
 
     private static void ReadConfigFile()
     {
         var data = new StructuredConfigModel();
+        var created = false;
         // We'll want to write a quaver.cfg file if it doesn't already exist.
         // There's no need to read the config file afterwards, since we already have
         // all of the default values.
@@ -177,17 +203,20 @@ public static class StructuredConfigManager
                     _gameDirectory + "/quaver.corrupted." + TimeHelper.GetUnixTimestampMilliseconds() +
                     ".structcfg.json");
                 File.Delete(ConfigPath);
+                created = true;
             }
         }
         else
         {
             File.WriteAllText(ConfigPath, "");
             Logger.Important("Creating a new structured config file...", LogType.Runtime);
+            created = true;
         }
 
         data ??= new StructuredConfigModel();
 
-        WindowStates = BindValue("WindowStates", new WindowStates(), data);
-        WindowStates.TriggerChange();
+        _windowStates = BindValue("WindowStates", new WindowStates(), data);
+        if (created)
+            _windowStates.TriggerChange();
     }
 }

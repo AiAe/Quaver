@@ -1111,13 +1111,14 @@ namespace Quaver.Shared.Config
         private static void ReadConfigFile()
         {
             var configFilePath = _gameDirectory + "/quaver.cfg";
+            KeyDataCollection data = null;
 
             if (File.Exists(configFilePath))
             {
                 try
                 {
-                    // Delete the config file if we catch an exception.
-                    var _ = new IniFileParser.IniFileParser(new ConcatenateDuplicatedKeysIniDataParser()).ReadFile(configFilePath)["Config"];
+                    data = new IniFileParser.IniFileParser(new ConcatenateDuplicatedKeysIniDataParser())
+                        .ReadFile(configFilePath, Encoding.UTF8)["Config"];
                 }
                 catch (ParsingException)
                 {
@@ -1127,16 +1128,16 @@ namespace Quaver.Shared.Config
                 }
             }
 
-            // We'll want to write a quaver.cfg file if it doesn't already exist.
-            // There's no need to read the config file afterwards, since we already have
-            // all of the default values.
-            if (!File.Exists(configFilePath))
+            if (data == null)
             {
-                File.WriteAllText(configFilePath, "; Quaver Configuration File");
-                Logger.Important("Creating a new config file...", LogType.Runtime);
-            }
+                if (!File.Exists(configFilePath))
+                {
+                    File.WriteAllText(configFilePath, "; Quaver Configuration File");
+                    Logger.Important("Creating a new config file...", LogType.Runtime);
+                }
 
-            var data = new IniFileParser.IniFileParser(new ConcatenateDuplicatedKeysIniDataParser()).ReadFile(configFilePath, Encoding.UTF8)["Config"];
+                data = new KeyDataCollection();
+            }
 
             // Read / Set Config Values
             // NOTE: MAKE SURE TO SET THE VALUE TO AUTO-SAVE WHEN CHANGING! THIS ISN'T DONE AUTOMATICALLY.
@@ -1391,7 +1392,7 @@ namespace Quaver.Shared.Config
             if (string.IsNullOrEmpty(Username.Value))
                 Username.Value = "Player";
 
-            WriteConfigFileAsync().Wait();
+            CommonTaskScheduler.Add(CommonTask.WriteConfig);
         }
 
         /// <summary>
@@ -1401,16 +1402,36 @@ namespace Quaver.Shared.Config
         private static Bindable<T> ReadValue<T>(string name, T defaultVal, KeyDataCollection ini)
         {
             var binded = new Bindable<T>(name, defaultVal);
-            var converter = TypeDescriptor.GetConverter(typeof(T));
+            var raw = ini[name];
 
-            // Attempt to parse the value and default it if it can't.
-            try
+            if (raw != null)
             {
-                binded.Value = (T)converter.ConvertFromString(null, CultureInfo.InvariantCulture, ini[name]);
-            }
-            catch (Exception e)
-            {
-                binded.Value = defaultVal;
+                if (typeof(T) == typeof(string))
+                {
+                    binded.Value = (T)(object)raw;
+                }
+                else if (typeof(T) == typeof(bool))
+                {
+                    binded.Value = bool.TryParse(raw, out var b) ? (T)(object)b : defaultVal;
+                }
+                else if (typeof(T).IsEnum)
+                {
+                    binded.Value = Enum.TryParse(typeof(T), raw, true, out var e) ? (T)e : defaultVal;
+                }
+                else
+                {
+                    var converter = TypeDescriptor.GetConverter(typeof(T));
+
+                    // Attempt to parse the value and default it if it can't.
+                    try
+                    {
+                        binded.Value = (T)converter.ConvertFromString(null, CultureInfo.InvariantCulture, raw);
+                    }
+                    catch (Exception)
+                    {
+                        binded.Value = defaultVal;
+                    }
+                }
             }
 
             binded.ValueChanged += AutoSaveConfiguration;

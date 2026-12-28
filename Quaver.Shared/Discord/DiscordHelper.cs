@@ -13,6 +13,9 @@ namespace Quaver.Shared.Discord
 {
     public static class DiscordHelper
     {
+        private static readonly object RpcLock = new object();
+        private static bool _initialized;
+
         /// <summary>
         /// </summary>
         public static DiscordRpc.RichPresence Presence;
@@ -26,15 +29,24 @@ namespace Quaver.Shared.Discord
         /// <param name="clientId"></param>
         public static void Initialize(string clientId)
         {
-            _handlers = new DiscordRpc.EventHandlers();
+            lock (RpcLock)
+            {
+                if (_initialized)
+                    return;
 
-            _handlers.ReadyCallback += ReadyCallback;
-            _handlers.DisconnectedCallback += DisconnectedCallback;
-            _handlers.ErrorCallback += ErrorCallback;
+                _handlers = new DiscordRpc.EventHandlers();
 
-            ConfigManager.DiscordRichPresence.ValueChanged += OnRpcToggled;
+                _handlers.ReadyCallback += ReadyCallback;
+                _handlers.DisconnectedCallback += DisconnectedCallback;
+                _handlers.ErrorCallback += ErrorCallback;
 
-            DiscordRpc.Initialize(clientId, ref _handlers, true, null);
+                ConfigManager.DiscordRichPresence.ValueChanged += OnRpcToggled;
+
+                DiscordRpc.Initialize(clientId, ref _handlers, true, null);
+                _initialized = true;
+            }
+
+            UpdatePresence();
         }
 
         /// <summary>
@@ -51,8 +63,11 @@ namespace Quaver.Shared.Discord
         /// </summary>
         public static void UpdatePresence()
         {
-            if (ConfigManager.DiscordRichPresence.Value)
-                DiscordRpc.UpdatePresence(ref Presence);
+            lock (RpcLock)
+            {
+                if (_initialized && ConfigManager.DiscordRichPresence.Value)
+                    DiscordRpc.UpdatePresence(ref Presence);
+            }
         }
         
         /// <summary>
@@ -60,7 +75,15 @@ namespace Quaver.Shared.Discord
         /// </summary>
         public static void Shutdown()
         {
-            DiscordRpc.Shutdown();
+            lock (RpcLock)
+            {
+                if (!_initialized)
+                    return;
+
+                DiscordRpc.Shutdown();
+                _initialized = false;
+            }
+
             Logger.Important($"Discord RPC has shutdown", LogType.Runtime);
         }
 

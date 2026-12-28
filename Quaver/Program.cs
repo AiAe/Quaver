@@ -101,7 +101,6 @@ namespace Quaver
             Environment.CurrentDirectory = WorkingDirectory;
 
             ConfigManager.Initialize();
-            StructuredConfigManager.Initialize();
             StartIpcServer();
 
             foreach (var argument in LaunchArguments)
@@ -116,11 +115,10 @@ namespace Quaver
             SteamManager.Initialize(false, false);
 #else
             SteamManager.Initialize();
-#endif
-
-#if !VISUAL_TESTS
             RegisterNativeIntegration();
 #endif
+
+            QuaverGame.StartAsyncAudioInitialization();
 
 #if VISUAL_TESTS
             using (var game = new QuaverGame(new HotLoader("../../../../Quaver.Shared/")))
@@ -142,6 +140,9 @@ namespace Quaver
 
         private static void RegisterNativeIntegration()
         {
+            if (OperatingSystem.IsMacOS())
+                return;
+
             try
             {
                 var fileAssociations = CreateFileAssociations();
