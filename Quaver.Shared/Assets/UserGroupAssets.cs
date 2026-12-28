@@ -50,6 +50,8 @@ namespace Quaver.Shared.Assets
 
         private const int LogicalSheetHeight = 346;
 
+        private static readonly object LoadLock = new object();
+
         private static Texture2D? Sheet { get; set; }
 
         private static Dictionary<(GlobalUserGroup Group, bool Full), TextureRegion> Textures { get; } =
@@ -86,6 +88,8 @@ namespace Quaver.Shared.Assets
             if (!Mappings.ContainsKey(group))
                 throw new ArgumentOutOfRangeException(nameof(group), group, "The global user group is not mapped.");
 
+            EnsureLoaded();
+
             if (Textures.TryGetValue((group, full), out var texture))
                 return texture;
 
@@ -95,6 +99,15 @@ namespace Quaver.Shared.Assets
                 throw new InvalidOperationException("The global user-group spritesheet has not been loaded.");
 
             throw new InvalidOperationException($"The global user-group badge {group} was not loaded.");
+        }
+
+        private static void EnsureLoaded()
+        {
+            var sheet = Sheet;
+            if (sheet != null && !sheet.IsDisposed && Textures.Count == Mappings.Count * 2)
+                return;
+
+            Load();
         }
 
         /// <summary>
@@ -109,38 +122,41 @@ namespace Quaver.Shared.Assets
         }
 
         /// <summary>
-        ///     Loads and validates every user-group badge on the UI thread.
+        ///     Loads and validates every user-group badge.
         /// </summary>
         internal static void Load()
         {
-            if (Sheet != null && !Sheet.IsDisposed && Textures.Count == Mappings.Count * 2)
-                return;
-
-            Textures.Clear();
-            Sheet = null;
-
-            var sheet = UserInterface.UserGroups;
-            var scale = GetSourceScale(sheet);
-
-            try
+            lock (LoadLock)
             {
-                foreach (var mapping in Mappings)
-                {
-                    foreach (var full in new[] { false, true })
-                    {
-                        var sourceRectangle = CreateSourceRectangle(mapping.Value, full, scale);
-                        ValidateSourceRectangle(mapping.Key, full, sheet, sourceRectangle);
-                        Textures.Add((mapping.Key, full), new TextureRegion(sheet, sourceRectangle));
-                    }
-                }
+                if (Sheet != null && !Sheet.IsDisposed && Textures.Count == Mappings.Count * 2)
+                    return;
 
-                Sheet = sheet;
-            }
-            catch
-            {
                 Textures.Clear();
                 Sheet = null;
-                throw;
+
+                var sheet = UserInterface.UserGroups;
+                var scale = GetSourceScale(sheet);
+
+                try
+                {
+                    foreach (var mapping in Mappings)
+                    {
+                        foreach (var full in new[] { false, true })
+                        {
+                            var sourceRectangle = CreateSourceRectangle(mapping.Value, full, scale);
+                            ValidateSourceRectangle(mapping.Key, full, sheet, sourceRectangle);
+                            Textures.Add((mapping.Key, full), new TextureRegion(sheet, sourceRectangle));
+                        }
+                    }
+
+                    Sheet = sheet;
+                }
+                catch
+                {
+                    Textures.Clear();
+                    Sheet = null;
+                    throw;
+                }
             }
         }
 
@@ -149,8 +165,11 @@ namespace Quaver.Shared.Assets
         /// </summary>
         internal static void Dispose()
         {
-            Textures.Clear();
-            Sheet = null;
+            lock (LoadLock)
+            {
+                Textures.Clear();
+                Sheet = null;
+            }
         }
 
         private static Rectangle CreateSourceRectangle((int Row, int FullWidth) mapping, bool full, int scale) =>

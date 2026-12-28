@@ -48,6 +48,8 @@ namespace Quaver.Shared.Assets
             "VI", "VN", "VU", "WF", "WS", "XK", "YE", "YT", "ZA", "ZM", "ZW", "CQ", FallbackCode
         ];
 
+        private static readonly object LoadLock = new object();
+
         private static Texture2D? Sheet { get; set; }
 
         private static Dictionary<string, TextureRegion> Regions { get; } =
@@ -66,10 +68,7 @@ namespace Quaver.Shared.Assets
         /// </summary>
         public static TextureRegion GetRegion(string? countryCode)
         {
-            var sheet = Sheet;
-
-            if (sheet == null || sheet.IsDisposed)
-                throw new InvalidOperationException("The flag spritesheet has not been loaded.");
+            EnsureLoaded();
 
             var normalizedCode = NormalizeCode(countryCode);
 
@@ -79,36 +78,48 @@ namespace Quaver.Shared.Assets
             return Regions[normalizedCode];
         }
 
+        private static void EnsureLoaded()
+        {
+            var sheet = Sheet;
+            if (sheet != null && !sheet.IsDisposed)
+                return;
+
+            Load();
+        }
+
         /// <summary>
-        ///     Loads and validates the global flag spritesheet on the UI thread.
+        ///     Loads and validates the global flag spritesheet.
         /// </summary>
         internal static void Load()
         {
-            if (Sheet != null && !Sheet.IsDisposed)
-                return;
-
-            Regions.Clear();
-            Sheet = null;
-
-            var sheet = UserInterface.FlagsGrid;
-
-            try
+            lock (LoadLock)
             {
-                foreach (var mapping in Coordinates)
-                {
-                    var sourceRectangle = CreateSourceRectangle(mapping.Value);
-                    ValidateSourceRectangle(mapping.Key, sheet, sourceRectangle);
-                    Regions[mapping.Key] = new TextureRegion(sheet, sourceRectangle);
-                }
+                if (Sheet != null && !Sheet.IsDisposed)
+                    return;
 
-                Sheet = sheet;
-                AtlasTextureHelper.BleedTransparentEdges(sheet);
-            }
-            catch
-            {
                 Regions.Clear();
                 Sheet = null;
-                throw;
+
+                var sheet = UserInterface.FlagsGrid;
+
+                try
+                {
+                    foreach (var mapping in Coordinates)
+                    {
+                        var sourceRectangle = CreateSourceRectangle(mapping.Value);
+                        ValidateSourceRectangle(mapping.Key, sheet, sourceRectangle);
+                        Regions[mapping.Key] = new TextureRegion(sheet, sourceRectangle);
+                    }
+
+                    AtlasTextureHelper.BleedTransparentEdges(sheet);
+                    Sheet = sheet;
+                }
+                catch
+                {
+                    Regions.Clear();
+                    Sheet = null;
+                    throw;
+                }
             }
         }
 
@@ -117,8 +128,11 @@ namespace Quaver.Shared.Assets
         /// </summary>
         internal static void Dispose()
         {
-            Regions.Clear();
-            Sheet = null;
+            lock (LoadLock)
+            {
+                Regions.Clear();
+                Sheet = null;
+            }
         }
 
         private static Dictionary<string, Point> CreateCoordinates()

@@ -19,10 +19,23 @@ namespace Quaver.Shared.Graphics.Backgrounds
 {
     public static class BackgroundManager
     {
+        private static readonly object BackgroundLock = new();
+        private static BackgroundImage _background;
+
         /// <summary>
-        ///     The background image sprite to use.
+        ///     The background image sprite to use (loaded lazily on first access).
         /// </summary>
-        public static BackgroundImage Background { get; private set; }
+        public static BackgroundImage Background
+        {
+            get
+            {
+                if (_background != null)
+                    return _background;
+
+                lock (BackgroundLock)
+                    return _background ??= new BackgroundImage(UserInterface.MenuBackground);
+            }
+        }
 
         /// <summary>
         ///     When a background is loaded, this'll be emitted, this is mainly for
@@ -42,9 +55,11 @@ namespace Quaver.Shared.Graphics.Backgrounds
         public static bool PermittedToFadeIn { get; set; }
 
         /// <summary>
-        ///     Initializes the background sprite.
+        ///     Initializes the background sprite lazily on first use.
         /// </summary>
-        public static void Initialize() => Background = new BackgroundImage(UserInterface.MenuBackground);
+        public static void Initialize()
+        {
+        }
 
         /// <summary>
         ///     Updates the background sprite.
@@ -52,17 +67,21 @@ namespace Quaver.Shared.Graphics.Backgrounds
         /// <param name="gameTime"></param>
         public static void Update(GameTime gameTime)
         {
-            if (!PermittedToFadeIn && Background.Animations.Count > 0)
-                Background.BrightnessSprite.Animations.Clear();
+            var background = _background;
+            if (background == null)
+                return;
 
-            Background.Update(gameTime);
+            if (!PermittedToFadeIn && background.Animations.Count > 0)
+                background.BrightnessSprite.Animations.Clear();
+
+            background.Update(gameTime);
         }
 
         /// <summary>
         ///     Draws the background sprite.
         /// </summary>
         /// <param name="gameTime"></param>
-        public static void Draw(GameTime gameTime) => Background?.Draw(gameTime);
+        public static void Draw(GameTime gameTime) => _background?.Draw(gameTime);
 
         /// <summary>
         ///     Loads a background for an individual map.

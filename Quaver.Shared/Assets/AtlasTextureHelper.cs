@@ -1,6 +1,8 @@
 using System.Collections.Generic;
+using System.Threading;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using Wobble;
 
 namespace Quaver.Shared.Assets
 {
@@ -19,6 +21,12 @@ namespace Quaver.Shared.Assets
             if (texture == null || texture.IsDisposed || texture.Format != SurfaceFormat.Color ||
                 texture.Width <= 0 || texture.Height <= 0 || passes <= 0)
             {
+                return;
+            }
+
+            if (GameBase.Game != null && Thread.CurrentThread.ManagedThreadId != GameBase.Game.MainThreadId)
+            {
+                GameBase.Game.ScheduleRenderTargetDraw(() => BleedTransparentEdges(texture, passes));
                 return;
             }
 

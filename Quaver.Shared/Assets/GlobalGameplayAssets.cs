@@ -65,6 +65,8 @@ namespace Quaver.Shared.Assets
         private const int GradeRowStride = 130;
         private const int LogicalGradesSheetHeight = 1160;
 
+        private static readonly object LoadLock = new object();
+
         private static Texture2D? JudgementsSheet { get; set; }
         private static Texture2D? ModsSheet { get; set; }
         private static Texture2D? RatesSheet { get; set; }
@@ -148,9 +150,12 @@ namespace Quaver.Shared.Assets
         /// </summary>
         /// <param name="judgement">The preset to retrieve.</param>
         /// <returns>The globally owned judgement-window atlas region.</returns>
-        public static TextureRegion GetJudgement(GlobalJudgementWindow judgement) =>
-            GetTexture(JudgementTextures, JudgementsSheet, JudgementCoordinates, judgement,
+        public static TextureRegion GetJudgement(GlobalJudgementWindow judgement)
+        {
+            EnsureLoaded();
+            return GetTexture(JudgementTextures, JudgementsSheet, JudgementCoordinates, judgement,
                 "global judgement-window");
+        }
 
         /// <summary>
         ///     Gets a shared modifier sprite.
@@ -162,6 +167,8 @@ namespace Quaver.Shared.Assets
         {
             if (!ModCoordinates.ContainsKey(mod))
                 throw new ArgumentOutOfRangeException(nameof(mod), mod, "The global modifier is not mapped.");
+
+            EnsureLoaded();
 
             var key = (mod, inactive);
             if (ModTextures.TryGetValue(key, out var cachedTexture))
@@ -185,6 +192,8 @@ namespace Quaver.Shared.Assets
         {
             if (!ModBadgeCoordinates.ContainsKey(badge))
                 throw new ArgumentOutOfRangeException(nameof(badge), badge, "The global modifier badge is not mapped.");
+
+            EnsureLoaded();
 
             var key = (badge, inactive);
             if (ModBadgeTextures.TryGetValue(key, out var cachedTexture))
@@ -212,6 +221,8 @@ namespace Quaver.Shared.Assets
                     "The global rate must be between 0.50x and 2.00x in 0.05x steps.");
             }
 
+            EnsureLoaded();
+
             if (RateTextures.TryGetValue(rateHundredths, out var cachedTexture))
                 return cachedTexture;
 
@@ -231,6 +242,8 @@ namespace Quaver.Shared.Assets
             if (!GradeRows.ContainsKey(grade))
                 throw new ArgumentOutOfRangeException(nameof(grade), grade, "The global grade is not mapped.");
 
+            EnsureLoaded();
+
             if (GradeTextures.TryGetValue(grade, out var texture))
                 return texture;
 
@@ -238,93 +251,131 @@ namespace Quaver.Shared.Assets
             throw new InvalidOperationException($"The global grade {grade} was not loaded.");
         }
 
+        private static bool IsLoaded() =>
+            JudgementsSheet != null && !JudgementsSheet.IsDisposed &&
+            ModsSheet != null && !ModsSheet.IsDisposed &&
+            RatesSheet != null && !RatesSheet.IsDisposed &&
+            GradesSheet != null && !GradesSheet.IsDisposed &&
+            JudgementTextures.Count == JudgementCoordinates.Count &&
+            ModTextures.Count == ModCoordinates.Count * 2 &&
+            ModBadgeTextures.Count == ModBadgeCoordinates.Count * 2 &&
+            RateTextures.Count == 31 &&
+            GradeTextures.Count == GradeRows.Count;
+
+        private static void EnsureLoaded()
+        {
+            if (IsLoaded())
+                return;
+
+            Load();
+        }
+
         /// <summary>
-        ///     Loads and validates all shared gameplay spritesheets on the UI thread.
+        ///     Loads and validates all shared gameplay spritesheets.
         /// </summary>
         internal static void Load()
         {
-            if (JudgementsSheet != null && !JudgementsSheet.IsDisposed &&
-                ModsSheet != null && !ModsSheet.IsDisposed &&
-                RatesSheet != null && !RatesSheet.IsDisposed &&
-                GradesSheet != null && !GradesSheet.IsDisposed &&
-                JudgementTextures.Count == JudgementCoordinates.Count &&
-                ModTextures.Count == ModCoordinates.Count * 2 &&
-                ModBadgeTextures.Count == ModBadgeCoordinates.Count * 2 &&
-                RateTextures.Count == 31 &&
-                GradeTextures.Count == GradeRows.Count)
+            lock (LoadLock)
             {
-                return;
-            }
+                if (IsLoaded())
+                    return;
 
-            var judgementsSheet = UserInterface.Judgements;
-            var modsSheet = UserInterface.Mods;
-            var ratesSheet = UserInterface.Rates;
-            var gradesSheet = UserInterface.Grades;
-            var judgementScale = GetSourceScale(judgementsSheet, LogicalJudgementsSheetWidth,
-                LogicalJudgementsSheetHeight, "global judgement-window");
-            var modScale = GetSourceScale(modsSheet, LogicalModsSheetWidth, LogicalModsSheetHeight,
-                "global modifier");
-            var rateScale = GetSourceScale(ratesSheet, LogicalRatesSheetWidth, LogicalRatesSheetHeight,
-                "global rate");
-            var gradeScale = GetSourceScale(gradesSheet, GradeSpriteSize, LogicalGradesSheetHeight,
-                "global grade");
+                JudgementTextures.Clear();
+                ModTextures.Clear();
+                ModBadgeTextures.Clear();
+                RateTextures.Clear();
+                GradeTextures.Clear();
 
-            try
-            {
-                foreach (var mapping in JudgementCoordinates)
+                var judgementsSheet = UserInterface.Judgements;
+                var modsSheet = UserInterface.Mods;
+                var ratesSheet = UserInterface.Rates;
+                var gradesSheet = UserInterface.Grades;
+                var judgementScale = GetSourceScale(judgementsSheet, LogicalJudgementsSheetWidth,
+                    LogicalJudgementsSheetHeight, "global judgement-window");
+                var modScale = GetSourceScale(modsSheet, LogicalModsSheetWidth, LogicalModsSheetHeight,
+                    "global modifier");
+                var rateScale = GetSourceScale(ratesSheet, LogicalRatesSheetWidth, LogicalRatesSheetHeight,
+                    "global rate");
+                var gradeScale = GetSourceScale(gradesSheet, GradeSpriteSize, LogicalGradesSheetHeight,
+                    "global grade");
+
+                try
                 {
-                    var sourceRectangle = CreateSourceRectangle(mapping.Value, 0, JudgementSpriteWidth, judgementScale);
-                    ValidateSourceRectangle(mapping.Key, judgementsSheet, sourceRectangle, "global judgement-window");
-                    JudgementTextures.Add(mapping.Key, new TextureRegion(judgementsSheet, sourceRectangle));
-                }
-
-                foreach (var mapping in ModCoordinates)
-                {
-                    foreach (var inactive in new[] { false, true })
+                    foreach (var mapping in JudgementCoordinates)
                     {
-                        var sourceRectangle = CreateSourceRectangle(mapping.Value,
-                            inactive ? ModColumnStride : 0, ModSpriteWidth, modScale);
-                        ValidateSourceRectangle(mapping.Key, modsSheet, sourceRectangle, "global modifier");
-                        ModTextures.Add((mapping.Key, inactive), new TextureRegion(modsSheet, sourceRectangle));
+                        var sourceRectangle = CreateSourceRectangle(mapping.Value, 0, JudgementSpriteWidth, judgementScale);
+                        ValidateSourceRectangle(mapping.Key, judgementsSheet, sourceRectangle, "global judgement-window");
+                        JudgementTextures.Add(mapping.Key, new TextureRegion(judgementsSheet, sourceRectangle));
                     }
-                }
 
-                foreach (var mapping in ModBadgeCoordinates)
-                {
-                    foreach (var inactive in new[] { false, true })
+                    foreach (var mapping in ModCoordinates)
                     {
-                        var sourceRectangle = CreateSourceRectangle(mapping.Value,
-                            inactive ? ModColumnStride : 0, ModSpriteWidth, modScale);
-                        ValidateSourceRectangle(mapping.Key, modsSheet, sourceRectangle, "global modifier badge");
-                        ModBadgeTextures.Add((mapping.Key, inactive), new TextureRegion(modsSheet, sourceRectangle));
+                        foreach (var inactive in new[] { false, true })
+                        {
+                            var sourceRectangle = CreateSourceRectangle(mapping.Value,
+                                inactive ? ModColumnStride : 0, ModSpriteWidth, modScale);
+                            ValidateSourceRectangle(mapping.Key, modsSheet, sourceRectangle, "global modifier");
+                            ModTextures.Add((mapping.Key, inactive), new TextureRegion(modsSheet, sourceRectangle));
+                        }
                     }
-                }
 
-                for (var rateIndex = 0; rateIndex < 31; rateIndex++)
+                    foreach (var mapping in ModBadgeCoordinates)
+                    {
+                        foreach (var inactive in new[] { false, true })
+                        {
+                            var sourceRectangle = CreateSourceRectangle(mapping.Value,
+                                inactive ? ModColumnStride : 0, ModSpriteWidth, modScale);
+                            ValidateSourceRectangle(mapping.Key, modsSheet, sourceRectangle, "global modifier badge");
+                            ModBadgeTextures.Add((mapping.Key, inactive), new TextureRegion(modsSheet, sourceRectangle));
+                        }
+                    }
+
+                    for (var rateIndex = 0; rateIndex < 31; rateIndex++)
+                    {
+                        var sourceRectangle = CreateSourceRectangle(new Point(0, rateIndex), 0, RateSpriteWidth, rateScale);
+                        ValidateSourceRectangle(rateIndex, ratesSheet, sourceRectangle, "global rate");
+                        RateTextures.Add(50 + rateIndex * 5, new TextureRegion(ratesSheet, sourceRectangle));
+                    }
+
+                    foreach (var mapping in GradeRows)
+                    {
+                        var sourceRectangle = new Rectangle(0, mapping.Value * GradeRowStride * gradeScale, GradeSpriteSize * gradeScale, GradeSpriteSize * gradeScale);
+                        ValidateSourceRectangle(mapping.Key, gradesSheet, sourceRectangle, "global grade");
+                        GradeTextures.Add(mapping.Key, new TextureRegion(gradesSheet, sourceRectangle));
+                    }
+
+                    AtlasTextureHelper.BleedTransparentEdges(judgementsSheet);
+                    AtlasTextureHelper.BleedTransparentEdges(modsSheet);
+                    AtlasTextureHelper.BleedTransparentEdges(ratesSheet);
+                    AtlasTextureHelper.BleedTransparentEdges(gradesSheet);
+
+                    JudgementsSheet = judgementsSheet;
+                    ModsSheet = modsSheet;
+                    RatesSheet = ratesSheet;
+                    GradesSheet = gradesSheet;
+                }
+                catch
                 {
-                    var sourceRectangle = CreateSourceRectangle(new Point(0, rateIndex), 0, RateSpriteWidth, rateScale);
-                    ValidateSourceRectangle(rateIndex, ratesSheet, sourceRectangle, "global rate");
-                    RateTextures.Add(50 + rateIndex * 5, new TextureRegion(ratesSheet, sourceRectangle));
+                    JudgementTextures.Clear();
+                    ModTextures.Clear();
+                    ModBadgeTextures.Clear();
+                    RateTextures.Clear();
+                    GradeTextures.Clear();
+                    JudgementsSheet = null;
+                    ModsSheet = null;
+                    RatesSheet = null;
+                    GradesSheet = null;
+                    throw;
                 }
-
-                foreach (var mapping in GradeRows)
-                {
-                    var sourceRectangle = new Rectangle(0, mapping.Value * GradeRowStride * gradeScale, GradeSpriteSize * gradeScale, GradeSpriteSize * gradeScale);
-                    ValidateSourceRectangle(mapping.Key, gradesSheet, sourceRectangle, "global grade");
-                    GradeTextures.Add(mapping.Key, new TextureRegion(gradesSheet, sourceRectangle));
-                }
-
-                JudgementsSheet = judgementsSheet;
-                ModsSheet = modsSheet;
-                RatesSheet = ratesSheet;
-                GradesSheet = gradesSheet;
-
-                AtlasTextureHelper.BleedTransparentEdges(judgementsSheet);
-                AtlasTextureHelper.BleedTransparentEdges(modsSheet);
-                AtlasTextureHelper.BleedTransparentEdges(ratesSheet);
-                AtlasTextureHelper.BleedTransparentEdges(gradesSheet);
             }
-            catch
+        }
+
+        /// <summary>
+        ///     Clears all gameplay atlas regions. The source sheets are owned by <c>TextureManager</c>.
+        /// </summary>
+        internal static void Dispose()
+        {
+            lock (LoadLock)
             {
                 JudgementTextures.Clear();
                 ModTextures.Clear();
@@ -335,24 +386,7 @@ namespace Quaver.Shared.Assets
                 ModsSheet = null;
                 RatesSheet = null;
                 GradesSheet = null;
-                throw;
             }
-        }
-
-        /// <summary>
-        ///     Clears all gameplay atlas regions. The source sheets are owned by <c>TextureManager</c>.
-        /// </summary>
-        internal static void Dispose()
-        {
-            JudgementTextures.Clear();
-            ModTextures.Clear();
-            ModBadgeTextures.Clear();
-            RateTextures.Clear();
-            GradeTextures.Clear();
-            JudgementsSheet = null;
-            ModsSheet = null;
-            RatesSheet = null;
-            GradesSheet = null;
         }
 
         private static TextureRegion GetTexture<T>(

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Quaver.Shared.Assets;
 using Quaver.Shared.Config;
 using Quaver.Shared.Localization;
 using Wobble;
@@ -13,6 +14,8 @@ public static class EditorImGuiOptions
     /// <returns></returns>
     public static ImGuiOptions GetOptions()
     {
+        Fonts.EnsureEditorFontsExtracted();
+
         var interPath = $@"{WobbleGame.WorkingDirectory}/Fonts/inter.ttf";
         var notoSansCjkPath = $@"{WobbleGame.WorkingDirectory}/Fonts/noto-sans-cjk.ttc";
         return new ImGuiOptions([

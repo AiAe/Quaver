@@ -38,10 +38,31 @@ namespace Quaver.Shared.Graphics.Backgrounds
 {
     public static class BackgroundHelper
     {
+        private static readonly object BackgroundLock = new object();
+        private static BackgroundImage _background;
+
         /// <summary>
-        ///     The current background that we're working with.
+        ///     The current background that we're working with (loaded lazily on first access).
         /// </summary>
-        public static BackgroundImage Background { get; private set; }
+        public static BackgroundImage Background
+        {
+            get
+            {
+                if (_background != null)
+                    return _background;
+
+                lock (BackgroundLock)
+                {
+                    _background ??= new BackgroundImage(UserInterface.MenuBackground, 0, false);
+                    return _background;
+                }
+            }
+            private set
+            {
+                lock (BackgroundLock)
+                    _background = value;
+            }
+        }
 
         /// <summary>
         ///     The currently loaded raw background texture.
@@ -113,7 +134,6 @@ namespace Quaver.Shared.Graphics.Backgrounds
         /// </summary>
         public static void Initialize()
         {
-            Background = new BackgroundImage(UserInterface.MenuBackground, 0, false);
             Source = new CancellationTokenSource();
 
             ThreadScheduler.Run(LoadBanners);
@@ -124,14 +144,14 @@ namespace Quaver.Shared.Graphics.Backgrounds
         /// <param name="gameTime"></param>
         public static void Update(GameTime gameTime)
         {
-            Background?.Update(gameTime);
+            _background?.Update(gameTime);
         }
 
         /// <summary>
         ///     Set per screen.
         /// </summary>
         /// <param name="gameTime"></param>
-        public static void Draw(GameTime gameTime) => Background?.Draw(gameTime);
+        public static void Draw(GameTime gameTime) => _background?.Draw(gameTime);
 
         /// <summary>
         ///     Queues a load of the background for a map

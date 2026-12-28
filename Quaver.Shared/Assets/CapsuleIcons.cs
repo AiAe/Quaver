@@ -42,6 +42,8 @@ namespace Quaver.Shared.Assets
 
         private const int SheetWidth = 486;
 
+        private static readonly object LoadLock = new object();
+
         private static Texture2D Sheet { get; set; }
 
         private static Dictionary<CapsuleIcon, TextureRegion> Textures { get; } = new Dictionary<CapsuleIcon, TextureRegion>();
@@ -74,13 +76,21 @@ namespace Quaver.Shared.Assets
             if (!Regions.ContainsKey(icon))
                 throw new ArgumentOutOfRangeException(nameof(icon), icon, "The capsule icon is not mapped.");
 
-            if (Sheet == null || Sheet.IsDisposed)
-                throw new InvalidOperationException("The capsule icon grid has not been loaded.");
+            EnsureLoaded();
 
             if (Textures.TryGetValue(icon, out var texture))
                 return texture;
 
             throw new InvalidOperationException($"The capsule icon {icon} was not loaded.");
+        }
+
+        private static void EnsureLoaded()
+        {
+            var sheet = Sheet;
+            if (sheet != null && !sheet.IsDisposed && Textures.Count == Regions.Count)
+                return;
+
+            Load();
         }
 
         public static Vector2 GetDisplaySize(CapsuleIcon icon, float height)
@@ -93,38 +103,44 @@ namespace Quaver.Shared.Assets
 
         internal static void Load()
         {
-            if (Sheet != null && !Sheet.IsDisposed && Textures.Count == Regions.Count)
-                return;
-
-            Textures.Clear();
-            var sheet = UserInterface.CapsuleIconsGrid;
-            if (sheet.Width != SheetWidth || sheet.Height != IconHeight)
+            lock (LoadLock)
             {
-                throw new InvalidOperationException($"The capsule icon grid must be {SheetWidth}x{IconHeight}, but was {sheet.Width}x{sheet.Height}.");
-            }
+                if (Sheet != null && !Sheet.IsDisposed && Textures.Count == Regions.Count)
+                    return;
 
-            try
-            {
-                foreach (var mapping in Regions)
+                Textures.Clear();
+                var sheet = UserInterface.CapsuleIconsGrid;
+                if (sheet.Width != SheetWidth || sheet.Height != IconHeight)
                 {
-                    Textures.Add(mapping.Key, new TextureRegion(sheet, mapping.Value));
+                    throw new InvalidOperationException($"The capsule icon grid must be {SheetWidth}x{IconHeight}, but was {sheet.Width}x{sheet.Height}.");
                 }
 
-                Sheet = sheet;
-                AtlasTextureHelper.BleedTransparentEdges(sheet);
-            }
-            catch
-            {
-                Textures.Clear();
-                Sheet = null;
-                throw;
+                try
+                {
+                    foreach (var mapping in Regions)
+                    {
+                        Textures.Add(mapping.Key, new TextureRegion(sheet, mapping.Value));
+                    }
+
+                    AtlasTextureHelper.BleedTransparentEdges(sheet);
+                    Sheet = sheet;
+                }
+                catch
+                {
+                    Textures.Clear();
+                    Sheet = null;
+                    throw;
+                }
             }
         }
 
         internal static void Dispose()
         {
-            Textures.Clear();
-            Sheet = null;
+            lock (LoadLock)
+            {
+                Textures.Clear();
+                Sheet = null;
+            }
         }
     }
 }

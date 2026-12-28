@@ -83,7 +83,6 @@ namespace Quaver.Shared.Screens.V2.UI
                 Alignment = Alignment.MidLeft,
                 X = Config.FlagX,
                 Size = new ScalableVector2(Config.FlagSize, Config.FlagSize),
-                Region = Flags.GetRegion("XX"),
                 Visible = false
             };
 
@@ -194,9 +193,19 @@ namespace Quaver.Shared.Screens.V2.UI
             });
         }
 
-        private void OnUsernameChanged(object sender, BindableValueChangedEventArgs<string> args) => UpdateProfile();
+        private void OnUsernameChanged(object sender, BindableValueChangedEventArgs<string> args) =>
+            AddScheduledUpdate(() =>
+            {
+                if (!IsDisposed)
+                    UpdateProfile();
+            });
 
-        private void OnOnlineStatusChanged(object sender, BindableValueChangedEventArgs<ConnectionStatus> args) => UpdateProfile();
+        private void OnOnlineStatusChanged(object sender, BindableValueChangedEventArgs<ConnectionStatus> args) =>
+            AddScheduledUpdate(() =>
+            {
+                if (!IsDisposed)
+                    UpdateProfile();
+            });
 
         private void OnSteamAvatarLoaded(object sender, SteamAvatarLoadedEventArgs args)
         {

@@ -27,6 +27,9 @@ namespace Quaver.Shared.Assets
         private const string Cjk = "CJK";
         private const string Inter = "Inter";
 
+        private static readonly object EditorFontsLock = new object();
+        private static bool _editorFontsExtracted;
+
         #region NEW_FONTS
 
         public static string InterRegular { get; } = "Inter-Regular";
@@ -100,15 +103,43 @@ namespace Quaver.Shared.Assets
                 { FontWeight.Black, FontManager.GetWobbleFont(InterBlack) }
             };
             TooltipManager.Theme.TextWeight = FontWeight.Medium;
+        }
 
-            var dir = $"{WobbleGame.WorkingDirectory}/Fonts";
-            Directory.CreateDirectory(dir);
+        /// <summary>
+        ///     Extracts font files needed by the Map Editor's ImGui renderer to disk on demand.
+        ///     Skips writing when the file already exists with the expected byte length.
+        /// </summary>
+        public static void EnsureEditorFontsExtracted()
+        {
+            if (_editorFontsExtracted)
+                return;
 
-            // Copy over
-            File.WriteAllBytes($"{dir}/inter.ttf", interFont);
-            File.WriteAllBytes($"{dir}/noto-sans-cjk.ttc",
-                GameBase.Game.Resources.Get($@"{Folder}/NotoCJK/NotoSansCJK-VF.ttf.ttc"));
-            File.WriteAllBytes($"{dir}/lato-black.ttf", interFont);
+            lock (EditorFontsLock)
+            {
+                if (_editorFontsExtracted)
+                    return;
+
+                var dir = $"{WobbleGame.WorkingDirectory}/Fonts";
+                Directory.CreateDirectory(dir);
+
+                ExtractResourceFileIfChanged($"{Folder}/Inter/{Inter}.ttf", $"{dir}/inter.ttf");
+                ExtractResourceFileIfChanged($"{Folder}/NotoCJK/NotoSansCJK-VF.ttf.ttc", $"{dir}/noto-sans-cjk.ttc");
+
+                _editorFontsExtracted = true;
+            }
+        }
+
+        private static void ExtractResourceFileIfChanged(string resourcePath, string destinationPath)
+        {
+            using var stream = GameBase.Game.Resources.GetStream(resourcePath);
+            if (stream == null)
+                return;
+
+            if (File.Exists(destinationPath) && new FileInfo(destinationPath).Length == stream.Length)
+                return;
+
+            using var output = File.Create(destinationPath);
+            stream.CopyTo(output);
         }
 
         public static void ReloadCjkFontFace(string cultureName)
