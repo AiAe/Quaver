@@ -6,6 +6,7 @@
 */
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -60,7 +61,11 @@ namespace Quaver.Shared.Skinning
 
         // byte[].GetHashCode() is unreliable so we use int instead
         private readonly Dictionary<int, Texture2D> _textureCache = new();
+        private readonly Dictionary<string, string[]> _directoryFilesCache = new(StringComparer.OrdinalIgnoreCase);
+        private readonly object _loadLock = new();
+        private readonly bool _editor;
         private int _cacheCount = 0;
+        private UniversalSkinElementsLoadFlags _loadedUniversalFlags;
 
         /// <summary>
         ///     The skin.ini file.
@@ -68,29 +73,41 @@ namespace Quaver.Shared.Skinning
         internal IniData Config { get; private set; }
 
         /// <summary>
-        ///     Dictionary that contains both skins for 4K & 7K
+        ///     Lazy-loaded dictionary of key-mode skins (SharedK and 1K-10K).
         /// </summary>
-        internal Dictionary<GameMode, SkinKeys> Keys { get; }
+        internal SkinKeysCollection Keys { get; }
+
+        private SkinMenuBorder _menuBorder;
+        private bool _menuBorderLoaded;
+
+        private SkinMenuMain _mainMenu;
+        private bool _mainMenuLoaded;
+
+        private SkinMenuResults _results;
+        private bool _resultsLoaded;
+
+        private SkinMenuSongSelect _songSelect;
+        private bool _songSelectLoaded;
 
         /// <summary>
         ///     Skinning for the menu borders
         /// </summary>
-        internal SkinMenuBorder MenuBorder { get; }
+        internal SkinMenuBorder MenuBorder => GetLazyMenu(ref _menuBorder, ref _menuBorderLoaded, () => new SkinMenuBorder(this, Config));
 
         /// <summary>
         ///     Skinning for the main menu
         /// </summary>
-        internal SkinMenuMain MainMenu { get; }
+        internal SkinMenuMain MainMenu => GetLazyMenu(ref _mainMenu, ref _mainMenuLoaded, () => new SkinMenuMain(this, Config));
 
         /// <summary>
         ///     Skinning for the Results menu
         /// </summary>
-        internal SkinMenuResults Results { get; }
+        internal SkinMenuResults Results => GetLazyMenu(ref _results, ref _resultsLoaded, () => new SkinMenuResults(this, Config));
 
         /// <summary>
         ///     Skinning for the song select menu
         /// </summary>
-        internal SkinMenuSongSelect SongSelect { get; }
+        internal SkinMenuSongSelect SongSelect => GetLazyMenu(ref _songSelect, ref _songSelectLoaded, () => new SkinMenuSongSelect(this, Config));
 
         /// <summary>
         ///     The name of the skin.
@@ -129,175 +146,452 @@ namespace Quaver.Shared.Skinning
         /// </summary>
         internal bool UseSkinBackgrounds { get; private set; }
 
+        private readonly Dictionary<Grade, Texture2D> _grades = new Dictionary<Grade, Texture2D>();
+        private readonly Dictionary<Grade, Texture2D> _gradesLarge = new Dictionary<Grade, Texture2D>();
+        private Texture2D _hitBubbles;
+        private List<TextureRegion> _hitBubblesBackground;
+        private readonly Dictionary<Judgement, List<TextureRegion>> _judgements = [];
+        private readonly Texture2D[] _scoreDisplayNumbers = new Texture2D[10];
+        private Texture2D _scoreDisplayDecimal;
+        private Texture2D _scoreDisplayPercent;
+        private readonly Texture2D[] _comboDisplayNumbers = new Texture2D[10];
+        private readonly Texture2D[] _songTimeDisplayNumbers = new Texture2D[10];
+        private Texture2D _songTimeDisplayColon;
+        private Texture2D _songTimeDisplayMinus;
+        private Texture2D _pauseBackground;
+        private Texture2D _pauseContinue;
+        private Texture2D _pauseRetry;
+        private Texture2D _pauseBack;
+        private readonly Dictionary<Judgement, Texture2D> _judgementOverlay = new Dictionary<Judgement, Texture2D>();
+        private readonly Dictionary<Judgement, Texture2D> _judgementOverlayBackground = new Dictionary<Judgement, Texture2D>();
+        private Texture2D _scoreboard;
+        private Texture2D _scoreboardOther;
+        private Texture2D _scoreboardRedTeam;
+        private Texture2D _scoreboardRedTeamOther;
+        private Texture2D _scoreboardBlueTeam;
+        private Texture2D _scoreboardBlueTeamOther;
+        private Texture2D _scoreboardAvatarMask;
+        private List<TextureRegion> _healthBarBackground;
+        private List<TextureRegion> _healthBarForeground;
+        private List<TextureRegion> _skip;
+        private List<Texture2D> _comboAlerts;
+        private Texture2D _battleRoyaleEliminated;
+        private Texture2D _battleRoyaleWarning;
+        private Texture2D _epilepsyWarning;
+        private Texture2D _epilepsyWarningIcon;
+        private List<string> _backgroundPaths;
+
         /// <summary>
         ///     Grade Textures.
         /// </summary>
-        internal Dictionary<Grade, Texture2D> Grades { get; } = new Dictionary<Grade, Texture2D>();
+        internal Dictionary<Grade, Texture2D> Grades
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.Grade);
+                return _grades;
+            }
+        }
 
         /// <summary>
         ///     Grade Textures for Results.
         /// </summary>
-        internal Dictionary<Grade, Texture2D> GradesLarge { get; } = new Dictionary<Grade, Texture2D>();
+        internal Dictionary<Grade, Texture2D> GradesLarge
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.Grade);
+                return _gradesLarge;
+            }
+        }
 
         /// <summary>
-        ///     Grade Textures.
+        ///     Hit bubble texture.
         /// </summary>
-        internal Texture2D HitBubbles { get; private set; }
+        internal Texture2D HitBubbles
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.HitBubble);
+                return _hitBubbles;
+            }
+        }
 
         /// <summary>
-        ///     The health bar displayed in the background. (Non-Moving one.)
+        ///     The hit bubbles background.
         /// </summary>
-        internal List<TextureRegion> HitBubblesBackground { get; private set; }
+        internal List<TextureRegion> HitBubblesBackground
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.HitBubble);
+                return _hitBubblesBackground;
+            }
+        }
 
         /// <summary>
         ///     Judgement animation elements
         /// </summary>
-        internal Dictionary<Judgement, List<TextureRegion>> Judgements { get; } = [];
+        internal Dictionary<Judgement, List<TextureRegion>> Judgements
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.Judgements);
+                return _judgements;
+            }
+        }
 
         /// <summary>
         ///     The numbers that display the user's current score.
         /// </summary>
-        internal Texture2D[] ScoreDisplayNumbers { get; } = new Texture2D[10];
+        internal Texture2D[] ScoreDisplayNumbers
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.NumberDisplays);
+                return _scoreDisplayNumbers;
+            }
+        }
 
         /// <summary>
         ///     The decimal "." character in the score display.
         /// </summary>
-        internal Texture2D ScoreDisplayDecimal { get; private set; }
+        internal Texture2D ScoreDisplayDecimal
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.NumberDisplays);
+                return _scoreDisplayDecimal;
+            }
+        }
 
         /// <summary>
         ///     The percent "%" character in the score display.
         /// </summary>
-        internal Texture2D ScoreDisplayPercent { get; private set; }
+        internal Texture2D ScoreDisplayPercent
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.NumberDisplays);
+                return _scoreDisplayPercent;
+            }
+        }
 
         /// <summary>
         ///     The numbers that display the user's current combo
         /// </summary>
-        internal Texture2D[] ComboDisplayNumbers = new Texture2D[10];
+        internal Texture2D[] ComboDisplayNumbers
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.NumberDisplays);
+                return _comboDisplayNumbers;
+            }
+        }
 
         /// <summary>
         ///     The numbers that display the current song time.
         /// </summary>
-        internal Texture2D[] SongTimeDisplayNumbers = new Texture2D[10];
+        internal Texture2D[] SongTimeDisplayNumbers
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.NumberDisplays);
+                return _songTimeDisplayNumbers;
+            }
+        }
 
         /// <summary>
         ///     The ":" character displayed in the song time display.
         /// </summary>
-        internal Texture2D SongTimeDisplayColon { get; private set; }
+        internal Texture2D SongTimeDisplayColon
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.NumberDisplays);
+                return _songTimeDisplayColon;
+            }
+        }
 
         /// <summary>
         ///     The minus "-" character displayed in the song time display.
         /// </summary>
-        internal Texture2D SongTimeDisplayMinus { get; private set; }
+        internal Texture2D SongTimeDisplayMinus
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.NumberDisplays);
+                return _songTimeDisplayMinus;
+            }
+        }
 
         /// <summary>
         ///     The user's background displayed during the pause menu.
         /// </summary>
-        internal Texture2D PauseBackground { get; private set; }
+        internal Texture2D PauseBackground
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.Pause);
+                return _pauseBackground;
+            }
+        }
 
         /// <summary>
         ///     The continue button displayed in the pause menu
         /// </summary>
-        internal Texture2D PauseContinue { get; private set; }
+        internal Texture2D PauseContinue
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.Pause);
+                return _pauseContinue;
+            }
+        }
 
         /// <summary>
         ///     The retry button displayed in the pause menu
         /// </summary>
-        internal Texture2D PauseRetry { get; private set; }
+        internal Texture2D PauseRetry
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.Pause);
+                return _pauseRetry;
+            }
+        }
 
         /// <summary>
         ///     The back button displayed in the pause menu.
         /// </summary>
-        internal Texture2D PauseBack { get; private set; }
+        internal Texture2D PauseBack
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.Pause);
+                return _pauseBack;
+            }
+        }
 
         /// <summary>
         ///     The overlay that displayed the judgement counts.
         /// </summary>
-        internal Dictionary<Judgement, Texture2D> JudgementOverlay { get; } = new Dictionary<Judgement, Texture2D>();
+        internal Dictionary<Judgement, Texture2D> JudgementOverlay
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.Judgements);
+                return _judgementOverlay;
+            }
+        }
 
         /// <summary>
         ///     The background of the judgement overlay.
         /// </summary>
-        internal Dictionary<Judgement, Texture2D> JudgementOverlayBackground { get; } = new Dictionary<Judgement, Texture2D>();
+        internal Dictionary<Judgement, Texture2D> JudgementOverlayBackground
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.Judgements);
+                return _judgementOverlayBackground;
+            }
+        }
 
         /// <summary>
         ///     The scoreboard displayed on the screen for the player.
         /// </summary>
-        internal Texture2D Scoreboard { get; private set; }
+        internal Texture2D Scoreboard
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.Scoreboard);
+                return _scoreboard;
+            }
+        }
 
         /// <summary>
         ///     The scoreboard displayed for other players.
         /// </summary>
-        internal Texture2D ScoreboardOther { get; private set; }
+        internal Texture2D ScoreboardOther
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.Scoreboard);
+                return _scoreboardOther;
+            }
+        }
 
         /// <summary>
         ///     The scoreboard for the red team
         /// </summary>
-        internal Texture2D ScoreboardRedTeam { get; set; }
+        internal Texture2D ScoreboardRedTeam
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.Scoreboard);
+                return _scoreboardRedTeam;
+            }
+            set => _scoreboardRedTeam = value;
+        }
 
         /// <summary>
         ///     The scoreboard for the red team (other players)
         /// </summary>
-        internal Texture2D ScoreboardRedTeamOther { get; set; }
+        internal Texture2D ScoreboardRedTeamOther
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.Scoreboard);
+                return _scoreboardRedTeamOther;
+            }
+            set => _scoreboardRedTeamOther = value;
+        }
 
         /// <summary>
         ///     The scoreboard for the blue team
         /// </summary>
-        internal Texture2D ScoreboardBlueTeam { get; set; }
+        internal Texture2D ScoreboardBlueTeam
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.Scoreboard);
+                return _scoreboardBlueTeam;
+            }
+            set => _scoreboardBlueTeam = value;
+        }
 
         /// <summary>
         ///     The scoreboard for the blue team (other players)
         /// </summary>
-        internal Texture2D ScoreboardBlueTeamOther { get; set; }
+        internal Texture2D ScoreboardBlueTeamOther
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.Scoreboard);
+                return _scoreboardBlueTeamOther;
+            }
+            set => _scoreboardBlueTeamOther = value;
+        }
 
         /// <summary>
         ///     The avatar mask for scoreboard avatars.
         /// </summary>
-        internal Texture2D ScoreboardAvatarMask { get; private set; }
+        internal Texture2D ScoreboardAvatarMask
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.Scoreboard);
+                return _scoreboardAvatarMask;
+            }
+        }
 
         /// <summary>
         ///     The health bar displayed in the background. (Non-Moving one.)
         /// </summary>
-        internal List<TextureRegion> HealthBarBackground { get; private set; }
+        internal List<TextureRegion> HealthBarBackground
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.HealthBar);
+                return _healthBarBackground;
+            }
+        }
 
         /// <summary>
         ///     The health bar displayed in the foreground (Moving)
         /// </summary>
-        internal List<TextureRegion> HealthBarForeground { get; private set; }
+        internal List<TextureRegion> HealthBarForeground
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.HealthBar);
+                return _healthBarForeground;
+            }
+        }
 
         /// <summary>
         ///     Skip animation when user is on a break.
         /// </summary>
-        internal List<TextureRegion> Skip { get; private set; }
+        internal List<TextureRegion> Skip
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.Skip);
+                return _skip;
+            }
+        }
 
         /// <summary>
         ///     Displayed when the user achieves high combos
         /// </summary>
-        internal List<Texture2D> ComboAlerts { get; private set; }
+        internal List<Texture2D> ComboAlerts
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.ComboAlert);
+                return _comboAlerts;
+            }
+        }
 
         /// <summary>
         ///     Displayed when being eliminated from battle royale
         /// </summary>
-        internal Texture2D BattleRoyaleEliminated { get; private set; }
+        internal Texture2D BattleRoyaleEliminated
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.MultiplayerElements);
+                return _battleRoyaleEliminated;
+            }
+        }
 
         /// <summary>
         ///     Displayed when in danger of being eliminated
         /// </summary>
-        internal Texture2D BattleRoyaleWarning { get; private set; }
+        internal Texture2D BattleRoyaleWarning
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.MultiplayerElements);
+                return _battleRoyaleWarning;
+            }
+        }
 
         /// <summary>
         ///     Displayed on maps with potentially seizure-inducing visuals.
         /// </summary>
-        internal Texture2D EpilepsyWarning { get; private set; }
+        internal Texture2D EpilepsyWarning
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.MultiplayerElements);
+                return _epilepsyWarning;
+            }
+        }
 
         /// <summary>
         ///     Icon displayed on the epilepsy warning.
         /// </summary>
-        internal Texture2D EpilepsyWarningIcon { get; private set; }
+        internal Texture2D EpilepsyWarningIcon
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.MultiplayerElements);
+                return _epilepsyWarningIcon;
+            }
+        }
 
         /// <summary>
         ///     Backgrounds for the skin. Only loaded if UseSkinBackgrounds is true.
         /// </summary>
-        internal List<string> BackgroundPaths { get; private set; }
+        internal List<string> BackgroundPaths
+        {
+            get
+            {
+                EnsureUniversalLoaded(UniversalSkinElementsLoadFlags.Backgrounds);
+                return _backgroundPaths;
+            }
+        }
 
         /// <summary>
         ///     Sound effect elements.
@@ -321,44 +615,18 @@ namespace Quaver.Shared.Skinning
 
         /// <summary>
         ///     Ctor - Loads up a skin from a given directory.
+        ///     Key-mode skins, legacy menu skins, and unloaded universal elements are loaded lazily on first access.
         /// </summary>
         internal SkinStore(string skin = null, bool editor = false, UniversalSkinElementsLoadFlags loadFlags = UniversalSkinElementsLoadFlags.All)
         {
             Stopwatch totalSW = new();
-            Dictionary<GameMode, (Stopwatch sw, int cacheHits)> keyTimingInfo = new();
             totalSW.Restart();
 
+            _editor = editor;
             Skin = string.IsNullOrEmpty(skin) ? ConfigManager.Skin?.Value : skin;
             LoadConfig();
 
-            // Load up Keys game mode skins.
-            Keys = new Dictionary<GameMode, SkinKeys>();
-            // keyCount 0 is the shared keys folder
-            for (var keyCount = 0; keyCount <= ModeHelper.MaxKeyCount; keyCount++)
-            {
-                int cacheCountStart = _cacheCount;
-                Stopwatch sw = new();
-                sw.Restart();
-
-                var mode = keyCount == 0 ? 0 : ModeHelper.FromKeyCount(keyCount);
-                Keys.Add(mode, new SkinKeys(this, mode, keyCount == 0 ? null : Keys[0], editor ? ConfigManager.DefaultEditorSkin.Value?.ToString() : null));
-
-                sw.Stop();
-                keyTimingInfo.Add(mode, (sw, _cacheCount - cacheCountStart));
-            }
-
-            try
-            {
-                MenuBorder = new SkinMenuBorder(this, Config);
-                MainMenu = new SkinMenuMain(this, Config);
-                Results = new SkinMenuResults(this, Config);
-                SongSelect = new SkinMenuSongSelect(this, Config);
-            }
-            catch (Exception e)
-            {
-                Logger.Error(e, LogType.Runtime);
-            }
-
+            Keys = new SkinKeysCollection(this);
             LoadUniversalElements(loadFlags);
 
             // Change cursor image.
@@ -367,20 +635,39 @@ namespace Quaver.Shared.Skinning
 
             totalSW.Stop();
 
-            string keyTimeString = "";
-            foreach ((GameMode mode, (Stopwatch sw, int cacheHits)) in keyTimingInfo)
-            {
-                if (!string.IsNullOrEmpty(keyTimeString))
-                {
-                    keyTimeString += ", ";
-                }
-                keyTimeString += $"{SkinKeys.ModeShorthand(mode)}:{(double)sw.ElapsedTicks / Stopwatch.Frequency * 1000d:0.00}[{cacheHits}]";
-            }
+            Logger.Important($"skin initial load time: {(double)totalSW.ElapsedTicks / Stopwatch.Frequency * 1000d:0.00} ms [{_cacheCount}]",
+                LogType.Runtime);
+        }
 
-            Logger.Important($"skin loading times:\n" +
-                $"total: {(double)totalSW.ElapsedTicks / Stopwatch.Frequency * 1000d:0.00} [{_cacheCount}]\n" + keyTimeString,
-                LogType.Runtime
-            );
+        private TMenu GetLazyMenu<TMenu>(ref TMenu field, ref bool loaded, Func<TMenu> factory) where TMenu : class
+        {
+            if (loaded)
+                return field;
+
+            lock (_loadLock)
+            {
+                if (!loaded)
+                {
+                    try
+                    {
+                        field = factory();
+                    }
+                    catch (Exception e)
+                    {
+                        Logger.Error(e, LogType.Runtime);
+                    }
+
+                    loaded = true;
+                }
+
+                return field;
+            }
+        }
+
+        internal SkinKeys LoadKeysMode(GameMode mode, SkinKeys? fallback)
+        {
+            var defaultSkin = _editor ? ConfigManager.DefaultEditorSkin.Value?.ToString() : null;
+            return new SkinKeys(this, mode, fallback, defaultSkin);
         }
 
         /// <summary>
@@ -418,18 +705,36 @@ namespace Quaver.Shared.Skinning
             const string cursor = "main-cursor";
             Cursor = LoadSingleTexture($"{Dir}/Cursor/{cursor}", $"Quaver.Resources/Textures/Skins/Shared/Cursor/{cursor}.png");
 
-            if (loadFlags.HasFlag(UniversalSkinElementsLoadFlags.Grade)) LoadGradeElements();
-            if (loadFlags.HasFlag(UniversalSkinElementsLoadFlags.HitBubble)) LoadHitBubbleElements();
-            if (loadFlags.HasFlag(UniversalSkinElementsLoadFlags.Judgements)) LoadJudgements();
-            if (loadFlags.HasFlag(UniversalSkinElementsLoadFlags.NumberDisplays)) LoadNumberDisplays();
-            if (loadFlags.HasFlag(UniversalSkinElementsLoadFlags.Pause)) LoadPause();
-            if (loadFlags.HasFlag(UniversalSkinElementsLoadFlags.Scoreboard)) LoadScoreboard();
-            if (loadFlags.HasFlag(UniversalSkinElementsLoadFlags.HealthBar)) LoadHealthBar();
-            if (loadFlags.HasFlag(UniversalSkinElementsLoadFlags.Skip)) LoadSkip();
-            if (loadFlags.HasFlag(UniversalSkinElementsLoadFlags.ComboAlert)) LoadComboAlert();
-            if (loadFlags.HasFlag(UniversalSkinElementsLoadFlags.MultiplayerElements)) LoadMultiplayerElements();
-            if (loadFlags.HasFlag(UniversalSkinElementsLoadFlags.Backgrounds)) LoadBackgrounds();
-            if (loadFlags.HasFlag(UniversalSkinElementsLoadFlags.SoundEffects)) LoadSoundEffects();
+            if (loadFlags != UniversalSkinElementsLoadFlags.None)
+                EnsureUniversalLoaded(loadFlags);
+        }
+
+        private void EnsureUniversalLoaded(UniversalSkinElementsLoadFlags loadFlags)
+        {
+            if ((_loadedUniversalFlags & loadFlags) == loadFlags)
+                return;
+
+            lock (_loadLock)
+            {
+                var missing = loadFlags & ~_loadedUniversalFlags;
+                if (missing == UniversalSkinElementsLoadFlags.None)
+                    return;
+
+                if (missing.HasFlag(UniversalSkinElementsLoadFlags.Grade)) LoadGradeElements();
+                if (missing.HasFlag(UniversalSkinElementsLoadFlags.HitBubble)) LoadHitBubbleElements();
+                if (missing.HasFlag(UniversalSkinElementsLoadFlags.Judgements)) LoadJudgements();
+                if (missing.HasFlag(UniversalSkinElementsLoadFlags.NumberDisplays)) LoadNumberDisplays();
+                if (missing.HasFlag(UniversalSkinElementsLoadFlags.Pause)) LoadPause();
+                if (missing.HasFlag(UniversalSkinElementsLoadFlags.Scoreboard)) LoadScoreboard();
+                if (missing.HasFlag(UniversalSkinElementsLoadFlags.HealthBar)) LoadHealthBar();
+                if (missing.HasFlag(UniversalSkinElementsLoadFlags.Skip)) LoadSkip();
+                if (missing.HasFlag(UniversalSkinElementsLoadFlags.ComboAlert)) LoadComboAlert();
+                if (missing.HasFlag(UniversalSkinElementsLoadFlags.MultiplayerElements)) LoadMultiplayerElements();
+                if (missing.HasFlag(UniversalSkinElementsLoadFlags.Backgrounds)) LoadBackgrounds();
+                if (missing.HasFlag(UniversalSkinElementsLoadFlags.SoundEffects)) LoadSoundEffects();
+
+                _loadedUniversalFlags |= missing;
+            }
         }
 
         private Texture2D GetTextureFromCacheOr(byte[] buffer, Func<byte[], Texture2D> func)
@@ -440,14 +745,29 @@ namespace Quaver.Shared.Skinning
             hash.AddBytes(md5);
             int hc = hash.ToHashCode();
 
-            if (_textureCache.ContainsKey(hc))
+            lock (_textureCache)
             {
-                _cacheCount++;
-                return _textureCache[hc];
+                if (_textureCache.TryGetValue(hc, out var cached))
+                {
+                    _cacheCount++;
+                    return cached;
+                }
             }
 
             Texture2D texture = func(buffer);
-            _textureCache.Add(hc, texture);
+
+            lock (_textureCache)
+            {
+                if (_textureCache.TryGetValue(hc, out var existing))
+                {
+                    texture.Dispose();
+                    _cacheCount++;
+                    return existing;
+                }
+
+                _textureCache.Add(hc, texture);
+            }
+
             return texture;
         }
 
@@ -542,14 +862,22 @@ namespace Quaver.Shared.Skinning
             try
             {
                 var dir = $"{Dir}/{folder}";
-
-                if (Directory.Exists(dir))
+                string[] files;
+                lock (_directoryFilesCache)
                 {
-                    var files = Directory.GetFiles(dir);
+                    if (!_directoryFilesCache.TryGetValue(dir, out files))
+                    {
+                        files = Directory.Exists(dir) ? Directory.GetFiles(dir) : Array.Empty<string>();
+                        _directoryFilesCache[dir] = files;
+                    }
+                }
+
+                if (files.Length > 0)
+                {
+                    var regex = new Regex(SpritesheetRegex($"{element}"));
 
                     foreach (var f in files)
                     {
-                        var regex = new Regex(SpritesheetRegex($"{element}"));
                         var match = regex.Match(Path.GetFileName(f));
 
                         // See if the file matches the regex.
@@ -633,23 +961,22 @@ namespace Quaver.Shared.Skinning
                 if (grade == Grade.None)
                     continue;
 
-                Grades[grade] = LoadSingleTexture($"{Dir}/Grades/grade-small-{grade.ToString().ToLower()}", $"Quaver.Resources/Textures/Skins/Shared/Grades/grade-small-{grade.ToString().ToLower()}.png");
-                GradesLarge[grade] = LoadSingleTexture($"{Dir}/Grades/grade-large-{grade.ToString().ToLower()}", $"Quaver.Resources/Textures/UI/Results/grade-large-{grade.ToString().ToLower()}.png");
+                _grades[grade] = LoadSingleTexture($"{Dir}/Grades/grade-small-{grade.ToString().ToLower()}", $"Quaver.Resources/Textures/Skins/Shared/Grades/grade-small-{grade.ToString().ToLower()}.png");
+                _gradesLarge[grade] = LoadSingleTexture($"{Dir}/Grades/grade-large-{grade.ToString().ToLower()}", $"Quaver.Resources/Textures/UI/Results/grade-large-{grade.ToString().ToLower()}.png");
             }
         }
 
         /// <summary>
-        ///     Loads all grade texture elements
+        ///     Loads all hit bubble texture elements
         /// </summary>
         private void LoadHitBubbleElements()
         {
-            // Load Grades
-            HitBubbles = LoadSingleTexture($"{Dir}/HitBubbles/bubble", $"Quaver.Resources/Textures/Skins/Shared/HitBubbles/bubble.png");
+            _hitBubbles = LoadSingleTexture($"{Dir}/HitBubbles/bubble", $"Quaver.Resources/Textures/Skins/Shared/HitBubbles/bubble.png");
 
             var hitBubblesFolder = $"/HitBubbles/";
 
             const string bubblesBackground = "bubbles-background";
-            HitBubblesBackground = LoadSpritesheet(hitBubblesFolder, bubblesBackground,
+            _hitBubblesBackground = LoadSpritesheet(hitBubblesFolder, bubblesBackground,
                 $"Quaver.Resources/Textures/Skins/Shared/HitBubbles/bubbles-background", 0, 0);
         }
 
@@ -674,11 +1001,11 @@ namespace Quaver.Shared.Skinning
                 if (!File.Exists($"{Dir}/{folder}/{judgementOverlay}.png"))
                     judgementOverlay = "judgement-overlay";
 
-                Judgements[j] = LoadSpritesheet($"/{folder}/", element,
+                _judgements[j] = LoadSpritesheet($"/{folder}/", element,
                     $"Quaver.Resources/Textures/Skins/Shared/Judgements/{element}", 0, 0);
-                JudgementOverlay[j] = LoadSingleTexture($"{Dir}/{folder}/{judgementOverlay}",
+                _judgementOverlay[j] = LoadSingleTexture($"{Dir}/{folder}/{judgementOverlay}",
                     $"Quaver.Resources/Textures/Skins/Shared/Judgements/judgement-overlay.png");
-                JudgementOverlayBackground[j] = LoadSingleTexture($"{Dir}/{folder}/{judgementOverlayBackground}",
+                _judgementOverlayBackground[j] = LoadSingleTexture($"{Dir}/{folder}/{judgementOverlayBackground}",
                     null);
             }
         }
@@ -694,31 +1021,31 @@ namespace Quaver.Shared.Skinning
             {
                 // Score
                 var scoreElement = $"score-{i}";
-                ScoreDisplayNumbers[i] = LoadSingleTexture($"{numberDisplayFolder}/{scoreElement}",
+                _scoreDisplayNumbers[i] = LoadSingleTexture($"{numberDisplayFolder}/{scoreElement}",
                     $"Quaver.Resources/Textures/Skins/Shared/Numbers/{scoreElement}.png");
 
                 // Combo
                 var comboElement = $"combo-{i}";
-                ComboDisplayNumbers[i] = LoadSingleTexture($"{numberDisplayFolder}/{comboElement}",
+                _comboDisplayNumbers[i] = LoadSingleTexture($"{numberDisplayFolder}/{comboElement}",
                     $"Quaver.Resources/Textures/Skins/Shared/Numbers/{comboElement}.png");
 
                 // Song Time
                 var songTimeElement = $"song-time-{i}";
-                SongTimeDisplayNumbers[i] = LoadSingleTexture($"{numberDisplayFolder}/{songTimeElement}",
+                _songTimeDisplayNumbers[i] = LoadSingleTexture($"{numberDisplayFolder}/{songTimeElement}",
                     $"Quaver.Resources/Textures/Skins/Shared/Numbers/{songTimeElement}.png");
             }
 
             const string scoreDecimal = "score-decimal";
-            ScoreDisplayDecimal = LoadSingleTexture($"{numberDisplayFolder}/{scoreDecimal}", $"Quaver.Resources/Textures/Skins/Shared/Numbers/{scoreDecimal}.png");
+            _scoreDisplayDecimal = LoadSingleTexture($"{numberDisplayFolder}/{scoreDecimal}", $"Quaver.Resources/Textures/Skins/Shared/Numbers/{scoreDecimal}.png");
 
             const string scorePercent = "score-percent";
-            ScoreDisplayPercent = LoadSingleTexture($"{numberDisplayFolder}/{scorePercent}", $"Quaver.Resources/Textures/Skins/Shared/Numbers/{scorePercent}.png");
+            _scoreDisplayPercent = LoadSingleTexture($"{numberDisplayFolder}/{scorePercent}", $"Quaver.Resources/Textures/Skins/Shared/Numbers/{scorePercent}.png");
 
             const string songTimeColon = "song-time-colon";
-            SongTimeDisplayColon = LoadSingleTexture($"{numberDisplayFolder}/{songTimeColon}", $"Quaver.Resources/Textures/Skins/Shared/Numbers/{songTimeColon}.png");
+            _songTimeDisplayColon = LoadSingleTexture($"{numberDisplayFolder}/{songTimeColon}", $"Quaver.Resources/Textures/Skins/Shared/Numbers/{songTimeColon}.png");
 
             const string songTimeMinus = "song-time-minus";
-            SongTimeDisplayMinus = LoadSingleTexture($"{numberDisplayFolder}/{songTimeMinus}", $"Quaver.Resources/Textures/Skins/Shared/Numbers/{songTimeMinus}.png");
+            _songTimeDisplayMinus = LoadSingleTexture($"{numberDisplayFolder}/{songTimeMinus}", $"Quaver.Resources/Textures/Skins/Shared/Numbers/{songTimeMinus}.png");
         }
 
         /// <summary>
@@ -729,16 +1056,16 @@ namespace Quaver.Shared.Skinning
             var pauseFolder = $"{Dir}/Pause/";
 
             const string pauseBackground = "pause-background";
-            PauseBackground = LoadSingleTexture($"{pauseFolder}/{pauseBackground}", $"Quaver.Resources/Textures/Skins/Shared/Pause/{pauseBackground}.png");
+            _pauseBackground = LoadSingleTexture($"{pauseFolder}/{pauseBackground}", $"Quaver.Resources/Textures/Skins/Shared/Pause/{pauseBackground}.png");
 
             const string pauseContinue = "pause-continue";
-            PauseContinue = LoadSingleTexture($"{pauseFolder}/{pauseContinue}", $"Quaver.Resources/Textures/Skins/Shared/Pause/{pauseContinue}.png");
+            _pauseContinue = LoadSingleTexture($"{pauseFolder}/{pauseContinue}", $"Quaver.Resources/Textures/Skins/Shared/Pause/{pauseContinue}.png");
 
             const string pauseRetry = "pause-retry";
-            PauseRetry = LoadSingleTexture($"{pauseFolder}/{pauseRetry}", $"Quaver.Resources/Textures/Skins/Shared/Pause/{pauseRetry}.png");
+            _pauseRetry = LoadSingleTexture($"{pauseFolder}/{pauseRetry}", $"Quaver.Resources/Textures/Skins/Shared/Pause/{pauseRetry}.png");
 
             const string pauseBack = "pause-back";
-            PauseBack = LoadSingleTexture($"{pauseFolder}/{pauseBack}", $"Quaver.Resources/Textures/Skins/Shared/Pause/{pauseBack}.png");
+            _pauseBack = LoadSingleTexture($"{pauseFolder}/{pauseBack}", $"Quaver.Resources/Textures/Skins/Shared/Pause/{pauseBack}.png");
         }
 
         /// <summary>
@@ -749,25 +1076,25 @@ namespace Quaver.Shared.Skinning
             var scoreboardFolder = $"{Dir}/Scoreboard/";
 
             const string scoreboard = "scoreboard";
-            Scoreboard = LoadSingleTexture($"{scoreboardFolder}/{scoreboard}", $"Quaver.Resources/Textures/Skins/Shared/Scoreboard/{scoreboard}.png");
+            _scoreboard = LoadSingleTexture($"{scoreboardFolder}/{scoreboard}", $"Quaver.Resources/Textures/Skins/Shared/Scoreboard/{scoreboard}.png");
 
             const string scoreboardOther = "scoreboard-other";
-            ScoreboardOther = LoadSingleTexture($"{scoreboardFolder}/{scoreboardOther}", $"Quaver.Resources/Textures/Skins/Shared/Scoreboard/{scoreboardOther}.png");
+            _scoreboardOther = LoadSingleTexture($"{scoreboardFolder}/{scoreboardOther}", $"Quaver.Resources/Textures/Skins/Shared/Scoreboard/{scoreboardOther}.png");
 
             const string scoreboardRedTeam = "scoreboard-red-team";
-            ScoreboardRedTeam = LoadSingleTexture($"{scoreboardFolder}/{scoreboardRedTeam}", $"Quaver.Resources/Textures/Skins/Shared/Scoreboard/{scoreboardRedTeam}.png");
+            _scoreboardRedTeam = LoadSingleTexture($"{scoreboardFolder}/{scoreboardRedTeam}", $"Quaver.Resources/Textures/Skins/Shared/Scoreboard/{scoreboardRedTeam}.png");
 
             const string scoreboardRedTeamOther = "scoreboard-red-team-other";
-            ScoreboardRedTeamOther = LoadSingleTexture($"{scoreboardFolder}/{scoreboardRedTeamOther}", $"Quaver.Resources/Textures/Skins/Shared/Scoreboard/{scoreboardRedTeamOther}.png");
+            _scoreboardRedTeamOther = LoadSingleTexture($"{scoreboardFolder}/{scoreboardRedTeamOther}", $"Quaver.Resources/Textures/Skins/Shared/Scoreboard/{scoreboardRedTeamOther}.png");
 
             const string scoreboardBlueTeam = "scoreboard-blue-team";
-            ScoreboardBlueTeam = LoadSingleTexture($"{scoreboardFolder}/{scoreboardBlueTeam}", $"Quaver.Resources/Textures/Skins/Shared/Scoreboard/{scoreboardBlueTeam}.png");
+            _scoreboardBlueTeam = LoadSingleTexture($"{scoreboardFolder}/{scoreboardBlueTeam}", $"Quaver.Resources/Textures/Skins/Shared/Scoreboard/{scoreboardBlueTeam}.png");
 
             const string scoreboardBlueTeamOther = "scoreboard-blue-team-other";
-            ScoreboardBlueTeamOther = LoadSingleTexture($"{scoreboardFolder}/{scoreboardBlueTeamOther}", $"Quaver.Resources/Textures/Skins/Shared/Scoreboard/{scoreboardBlueTeamOther}.png");
+            _scoreboardBlueTeamOther = LoadSingleTexture($"{scoreboardFolder}/{scoreboardBlueTeamOther}", $"Quaver.Resources/Textures/Skins/Shared/Scoreboard/{scoreboardBlueTeamOther}.png");
 
             const string scoreboardAvatarMask = "scoreboard-avatar-mask";
-            ScoreboardAvatarMask = LoadSingleTexture($"{scoreboardFolder}/{scoreboardAvatarMask}", $"Quaver.Resources/Textures/Skins/Shared/Scoreboard/{scoreboardAvatarMask}.png");
+            _scoreboardAvatarMask = LoadSingleTexture($"{scoreboardFolder}/{scoreboardAvatarMask}", $"Quaver.Resources/Textures/Skins/Shared/Scoreboard/{scoreboardAvatarMask}.png");
         }
 
         /// <summary>
@@ -778,11 +1105,11 @@ namespace Quaver.Shared.Skinning
             var healthFolder = $"/Health/";
 
             const string healthBackground = "health-background";
-            HealthBarBackground = LoadSpritesheet(healthFolder, healthBackground,
+            _healthBarBackground = LoadSpritesheet(healthFolder, healthBackground,
                 $"Quaver.Resources/Textures/Skins/Shared/Health/health-background", 0, 0);
 
             const string healthForeground = "health-foreground";
-            HealthBarForeground = LoadSpritesheet(healthFolder, healthForeground,
+            _healthBarForeground = LoadSpritesheet(healthFolder, healthForeground,
                 $"Quaver.Resources/Textures/Skins/Shared/Health/health-foreground", 0, 0);
         }
 
@@ -794,7 +1121,7 @@ namespace Quaver.Shared.Skinning
             var skipFolder = $"/Skip/";
             const string skip = "skip";
 
-            Skip = LoadSpritesheet(skipFolder, skip, $"Quaver.Resources/Textures/Skins/Shared/Skip/{skip}", 0, 0);
+            _skip = LoadSpritesheet(skipFolder, skip, $"Quaver.Resources/Textures/Skins/Shared/Skip/{skip}", 0, 0);
         }
 
         /// <summary>
@@ -806,11 +1133,11 @@ namespace Quaver.Shared.Skinning
 
             const string comboAlert = "combo-alert";
 
-            ComboAlerts = new List<Texture2D>();
+            _comboAlerts = new List<Texture2D>();
 
             for (var i = 0; i < 100 && File.Exists($"{comboAlertFolder}/{comboAlert}-{i + 1}.png"); i++)
             {
-                ComboAlerts.Add(LoadSingleTexture($"{comboAlertFolder}/{comboAlert}-{i + 1}",
+                _comboAlerts.Add(LoadSingleTexture($"{comboAlertFolder}/{comboAlert}-{i + 1}",
                     $"Quaver.Resources/Textures/Skins/Shared/Combo/{comboAlert}-{i + 1}.png"));
             }
         }
@@ -820,32 +1147,33 @@ namespace Quaver.Shared.Skinning
             var multiplayerFolder = $"{Dir}/Multiplayer/";
             const string battleRoyaleEliminated = "eliminated";
 
-            BattleRoyaleEliminated = LoadSingleTexture($"{multiplayerFolder}/{battleRoyaleEliminated}"
+            _battleRoyaleEliminated = LoadSingleTexture($"{multiplayerFolder}/{battleRoyaleEliminated}"
                 , $"Quaver.Resources/Textures/Skins/Shared/Multiplayer/{battleRoyaleEliminated}.png");
 
             const string battleRoyaleWarning = "warning";
-            BattleRoyaleWarning = LoadSingleTexture($"{multiplayerFolder}/{battleRoyaleWarning}"
+            _battleRoyaleWarning = LoadSingleTexture($"{multiplayerFolder}/{battleRoyaleWarning}"
                 , $"Quaver.Resources/Textures/Skins/Shared/Multiplayer/{battleRoyaleWarning}.png");
 
             var warningFolder = $"{Dir}/Warnings/";
             const string epilepsyWarning = "epilepsy-warning";
-            EpilepsyWarning = LoadSingleTexture($"{warningFolder}/{epilepsyWarning}"
+            _epilepsyWarning = LoadSingleTexture($"{warningFolder}/{epilepsyWarning}"
                 , $"Quaver.Resources/Textures/UI/{epilepsyWarning}.png");
 
             const string warningIcon = "warning-icon";
-            EpilepsyWarningIcon = LoadSingleTexture($"{warningFolder}/{warningIcon}"
+            _epilepsyWarningIcon = LoadSingleTexture($"{warningFolder}/{warningIcon}"
                 , $"Quaver.Resources/Textures/UI/{warningIcon}.png");
         }
 
         private void LoadBackgrounds()
         {
+            _backgroundPaths = new List<string>();
+
             if (!UseSkinBackgrounds)
                 return;
 
             var backgroundFolder = $"{Dir}/Backgrounds/";
-            const string background = "background";
-
-            BackgroundPaths = new List<string>();
+            if (!Directory.Exists(backgroundFolder))
+                return;
 
             string[] validExtensions = { ".png", ".jpg", ".jpeg" };
             var files = Directory.GetFiles(backgroundFolder);
@@ -861,7 +1189,7 @@ namespace Quaver.Shared.Skinning
                 if (width > 2560 || height > 1440)
                     continue;
 
-                BackgroundPaths.Add(f);
+                _backgroundPaths.Add(f);
             }
         }
 
@@ -956,50 +1284,52 @@ namespace Quaver.Shared.Skinning
         /// </summary>
         public void Dispose()
         {
-            foreach (var p in GetType().GetProperties())
+            static void DisposeTexture(Texture2D? tex)
             {
-                if (p.PropertyType == typeof(Texture2D))
-                {
-                    var tex = (Texture2D)p.GetValue(this);
+                if (tex != null && !tex.IsDisposed)
+                    tex.Dispose();
+            }
 
-                    if (!tex.IsDisposed)
-                        tex.Dispose();
-                }
-                else if (p.PropertyType == typeof(AudioSample))
-                {
-                    var sample = (AudioSample)p.GetValue(this);
+            static void DisposeSample(AudioSample? sample)
+            {
+                if (sample != null && !sample.IsDisposed)
+                    sample.Dispose();
+            }
 
-                    if (!sample.IsDisposed)
-                        sample.Dispose();
-                }
-                else if (p.PropertyType == typeof(Texture2D[]))
+            foreach (var f in GetType().GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public))
+            {
+                if (f.FieldType == typeof(Texture2D))
+                    DisposeTexture((Texture2D?)f.GetValue(this));
+                else if (f.FieldType == typeof(AudioSample))
+                    DisposeSample((AudioSample?)f.GetValue(this));
+                else if (f.FieldType == typeof(Texture2D[]))
                 {
-                    var textureList = (Texture2D[])p.GetValue(this);
-                    textureList.ForEach(x => x.Dispose());
+                    var textureList = (Texture2D[]?)f.GetValue(this);
+                    if (textureList != null)
+                        textureList.ForEach(DisposeTexture);
                 }
-                else if (p.PropertyType == typeof(List<Texture2D>))
+                else if (f.FieldType == typeof(List<Texture2D>))
                 {
-                    var textureList = (List<Texture2D>)p.GetValue(this);
-                    textureList.ForEach(x => x.Dispose());
+                    var textureList = (List<Texture2D>?)f.GetValue(this);
+                    if (textureList != null)
+                        textureList.ForEach(DisposeTexture);
                 }
-                else if (p.PropertyType == typeof(List<AudioSample>))
+                else if (f.FieldType == typeof(List<AudioSample>))
                 {
-                    var textureList = (List<AudioSample>)p.GetValue(this);
-                    textureList.ForEach(x => x.Dispose());
+                    var sampleList = (List<AudioSample>?)f.GetValue(this);
+                    if (sampleList != null)
+                        sampleList.ForEach(DisposeSample);
                 }
             }
 
-            foreach (var mode in Keys.Values)
+            foreach (var mode in Keys.LoadedValues)
             {
-                foreach (var p in mode.GetType().GetProperties())
+                foreach (var p in mode.GetType().GetProperties(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public))
                 {
                     if (p.PropertyType != typeof(Texture2D))
                         continue;
 
-                    var tex = (Texture2D)p.GetValue(mode);
-
-                    if (!tex.IsDisposed)
-                        tex.Dispose();
+                    DisposeTexture((Texture2D?)p.GetValue(mode));
                 }
             }
         }
@@ -1059,6 +1389,92 @@ namespace Quaver.Shared.Skinning
     }
 
     /// <summary>
+    ///     Lazily loads <see cref="SkinKeys"/> per <see cref="GameMode"/> on first access so boot
+    ///     doesn't load every key mode upfront.
+    /// </summary>
+    internal sealed class SkinKeysCollection : IReadOnlyDictionary<GameMode, SkinKeys>
+    {
+        private readonly SkinStore _store;
+        private readonly Dictionary<GameMode, SkinKeys> _loaded = new();
+        private readonly object _lock = new();
+
+        public SkinKeysCollection(SkinStore store) => _store = store;
+
+        public SkinKeys this[GameMode mode] => GetOrLoad(mode);
+
+        public IEnumerable<GameMode> Keys
+        {
+            get
+            {
+                yield return 0;
+                foreach (var mode in ModeHelper.AllModes)
+                    yield return mode;
+            }
+        }
+
+        public IEnumerable<SkinKeys> Values => Keys.Select(GetOrLoad);
+
+        public IReadOnlyCollection<SkinKeys> LoadedValues
+        {
+            get
+            {
+                lock (_lock)
+                    return _loaded.Values.ToArray();
+            }
+        }
+
+        public int Count => ModeHelper.MaxKeyCount + 1;
+
+        public bool ContainsKey(GameMode key) => key == 0 || Enum.IsDefined(typeof(GameMode), key);
+
+        public bool TryGetValue(GameMode key, out SkinKeys value)
+        {
+            if (!ContainsKey(key))
+            {
+                value = null!;
+                return false;
+            }
+
+            value = GetOrLoad(key);
+            return true;
+        }
+
+        public SkinKeys? GetValueOrDefault(GameMode key, SkinKeys? defaultValue = null) =>
+            TryGetValue(key, out var value) ? value : defaultValue;
+
+        public IEnumerator<KeyValuePair<GameMode, SkinKeys>> GetEnumerator()
+        {
+            foreach (var mode in Keys)
+                yield return new KeyValuePair<GameMode, SkinKeys>(mode, GetOrLoad(mode));
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+        private SkinKeys GetOrLoad(GameMode mode)
+        {
+            lock (_lock)
+            {
+                if (_loaded.TryGetValue(mode, out var existing))
+                    return existing;
+
+                SkinKeys? fallback = null;
+                if (mode != 0)
+                {
+                    if (!_loaded.TryGetValue(0, out fallback))
+                    {
+                        fallback = _store.LoadKeysMode(0, null);
+                        _loaded[0] = fallback;
+                    }
+                }
+
+                var skinKeys = _store.LoadKeysMode(mode, fallback);
+                _loaded[mode] = skinKeys;
+                return skinKeys;
+            }
+        }
+    }
+
+    /// <summary>
     /// Which types of skin elements to load.
     /// </summary>
     [Flags]
@@ -1066,7 +1482,8 @@ namespace Quaver.Shared.Skinning
     {
         // IMPORTANT:
         // If adding a new flag remember to include it in 'All'
-        
+
+        None = 0,
         Grade = 1 << 0,
         HitBubble = 1 << 1,
         Judgements = 1 << 2,

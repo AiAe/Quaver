@@ -36,8 +36,7 @@ namespace Quaver.Shared.Screens.V2.Initialization
         public InitializationScreen()
         {
             Logger.Important("Loading skin...", LogType.Runtime);
-            SkinManager.Load(UniversalSkinElementsLoadFlags.All &
-                             ~UniversalSkinElementsLoadFlags.SoundEffects);
+            SkinManager.Load(UniversalSkinElementsLoadFlags.None);
 
             Logger.Important("Loading fonts...", LogType.Runtime);
             Fonts.LoadWobbleFonts();

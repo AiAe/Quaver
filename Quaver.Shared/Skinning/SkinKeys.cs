@@ -6,6 +6,7 @@
 */
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
@@ -47,6 +48,14 @@ namespace Quaver.Shared.Skinning
         private SkinKeys? FallbackKeys { get; set; }
 
         private static readonly string[] SnapSuffixes = { "2nd", "3rd", "4th", "6th", "8th", "12th", "16th", "48th" };
+
+        private static readonly ConcurrentDictionary<string, IniData> DefaultSkinIniCache =
+            new ConcurrentDictionary<string, IniData>(StringComparer.Ordinal);
+
+        private static readonly PropertyInfo[] FixedScaleProperties = typeof(SkinKeys)
+            .GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)
+            .Where(info => Attribute.IsDefined(info, typeof(FixedScale)))
+            .ToArray();
 
         public static string ModeShorthand(GameMode mode)
         {
@@ -549,10 +558,7 @@ namespace Quaver.Shared.Skinning
         /// </summary>
         private void FixScale()
         {
-            var properties = GetType()
-                .GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)
-                .Where(info => Attribute.IsDefined(info, typeof(FixedScale)));
-            foreach (var property in properties)
+            foreach (var property in FixedScaleProperties)
             {
                 var value = property.GetValue(this);
                 if (value is float f)
@@ -583,8 +589,11 @@ namespace Quaver.Shared.Skinning
 
             if (loadFromResources)
             {
-                using (var stream = new StreamReader(GameBase.Game.Resources.GetStream($"Quaver.Resources/Textures/Skins/{DefaultSkin}/skin.ini")))
-                    config = new IniFileParser.IniFileParser(new ConcatenateDuplicatedKeysIniDataParser()).ReadData(stream);
+                config = DefaultSkinIniCache.GetOrAdd(DefaultSkin, static skinName =>
+                {
+                    using var stream = new StreamReader(GameBase.Game.Resources.GetStream($"Quaver.Resources/Textures/Skins/{skinName}/skin.ini"));
+                    return new IniFileParser.IniFileParser(new ConcatenateDuplicatedKeysIniDataParser()).ReadData(stream);
+                });
             }
             else
             {

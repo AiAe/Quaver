@@ -61,15 +61,59 @@ namespace Quaver.Shared.Skinning
         /// </summary>
         public static SkinStoreV2 SkinV2 { get; private set; }
 
-        /// <summary>
-        ///     The currently selected Editor skin
-        /// </summary>
-        public static SkinStore EditorSkin { get; set; }
+        private static readonly object SecondarySkinLock = new();
+        private static SkinStore _editorSkin;
+        private static SkinStore _tournamentPlayer2Skin;
 
         /// <summary>
-        ///     The skin for player 2 in the tournament screen
+        ///     The currently selected Editor skin (loaded lazily on first access)
         /// </summary>
-        public static SkinStore TournamentPlayer2Skin { get; set; }
+        public static SkinStore EditorSkin
+        {
+            get
+            {
+                if (_editorSkin != null)
+                    return _editorSkin;
+
+                lock (SecondarySkinLock)
+                {
+                    if (_editorSkin == null)
+                        _editorSkin = ResolveEditorSkin();
+
+                    return _editorSkin;
+                }
+            }
+            set
+            {
+                lock (SecondarySkinLock)
+                    _editorSkin = value;
+            }
+        }
+
+        /// <summary>
+        ///     The skin for player 2 in the tournament screen (loaded lazily on first access)
+        /// </summary>
+        public static SkinStore TournamentPlayer2Skin
+        {
+            get
+            {
+                if (_tournamentPlayer2Skin != null)
+                    return _tournamentPlayer2Skin;
+
+                lock (SecondarySkinLock)
+                {
+                    if (_tournamentPlayer2Skin == null)
+                        _tournamentPlayer2Skin = ResolveTournamentPlayer2Skin();
+
+                    return _tournamentPlayer2Skin;
+                }
+            }
+            set
+            {
+                lock (SecondarySkinLock)
+                    _tournamentPlayer2Skin = value;
+            }
+        }
 
         /// <summary>
         ///     Watches for current skin changes
@@ -86,17 +130,11 @@ namespace Quaver.Shared.Skinning
             SkinV2 = new SkinStoreV2(Skin.Dir);
             previousV2?.Retire();
 
-            if (ConfigManager.TournamentPlayer2Skin.Value == null ||
-                ConfigManager.TournamentPlayer2Skin.Value == ConfigManager.Skin.Value)
+            lock (SecondarySkinLock)
             {
-                TournamentPlayer2Skin = Skin;
+                _tournamentPlayer2Skin = null;
+                _editorSkin = null;
             }
-            else
-            {
-                TournamentPlayer2Skin = new SkinStore(ConfigManager.TournamentPlayer2Skin.Value);
-            }
-            
-            LoadEditorSkin();
         }
 
         public static SkinStoreV2Lease AcquireV2()
@@ -141,21 +179,34 @@ namespace Quaver.Shared.Skinning
 
         public static void LoadEditorSkin()
         {
-            var isSameDefaultSkin = ConfigManager.DefaultSkin.Value == ConfigManager.DefaultEditorSkin.Value;
-            
-            if (isSameDefaultSkin && (ConfigManager.EditorNoteSkin.Value == null ||
+            lock (SecondarySkinLock)
+                _editorSkin = ResolveEditorSkin();
+        }
+
+        private static SkinStore ResolveTournamentPlayer2Skin()
+        {
+            if (string.IsNullOrEmpty(ConfigManager.TournamentPlayer2Skin.Value) ||
+                ConfigManager.TournamentPlayer2Skin.Value == ConfigManager.Skin.Value)
+                return Skin;
+
+            return new SkinStore(ConfigManager.TournamentPlayer2Skin.Value);
+        }
+
+        private static SkinStore ResolveEditorSkin()
+        {
+            var isSameDefaultSkin = ConfigManager.DefaultEditorSkin.Value == null ||
+                                    ConfigManager.DefaultSkin.Value == ConfigManager.DefaultEditorSkin.Value;
+
+            if (isSameDefaultSkin && (string.IsNullOrEmpty(ConfigManager.EditorNoteSkin.Value) ||
                 ConfigManager.EditorNoteSkin.Value == ConfigManager.Skin.Value))
             {
-                EditorSkin = Skin;
+                return Skin;
             }
-            else if (isSameDefaultSkin && ConfigManager.EditorNoteSkin.Value == ConfigManager.TournamentPlayer2Skin.Value)
-            {
-                EditorSkin = TournamentPlayer2Skin;
-            }
-            else
-            {
-                EditorSkin = new SkinStore(ConfigManager.EditorNoteSkin.Value, true);
-            }
+
+            if (isSameDefaultSkin && ConfigManager.EditorNoteSkin.Value == ConfigManager.TournamentPlayer2Skin.Value)
+                return TournamentPlayer2Skin;
+
+            return new SkinStore(ConfigManager.EditorNoteSkin.Value, true);
         }
 
         /// <summary>
